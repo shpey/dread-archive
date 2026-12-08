@@ -1,6 +1,6 @@
 {
   "name": "horror-dungeon-generator",
-  "version": "0.2.0",
+  "version": "3.1.0",
   "private": true,
   "type": "module",
   "description": "歧路档案 · 恐怖副本生成器（原生 HTML/CSS/JS + 零依赖 Node 生成服务）",
@@ -15,7 +15,8 @@
     "test:browser": "node test/browser.mjs",
     "test:browser:auth": "node test/browser-auth.mjs",
     "test:graceful": "node test/graceful.mjs",
-    "test:all": "node test/selftest.mjs && node test/auth.mjs && node test/integration.mjs && node test/stream.mjs && node test/image-retry.mjs && node test/usage.mjs && node test/backup.mjs && node test/share.mjs && node test/password.mjs && node test/cases-edit.mjs && node test/play.mjs && node test/plays.mjs && node test/concurrency.mjs && node test/multi-instance.mjs && node test/browser.mjs && node test/browser-auth.mjs && node test/graceful.mjs",
+    "test:all": "node test/run-all.mjs",
+    "test:ci": "node test/run-all.mjs --no-browser",
     "deploy": "node tools/deploy.mjs",
     "test:stream": "node test/stream.mjs",
     "test:image": "node test/image-retry.mjs",
@@ -31,10 +32,9 @@
     "test:play": "node test/play.mjs",
     "test:plays": "node test/plays.mjs",
     "test:concurrency": "node test/concurrency.mjs",
-    "test:multi-instance": "node test/multi-instance.mjs"
+    "test:multi-instance": "node test/multi-instance.mjs",
+    "test:v25": "node test/v25.mjs",
+    "test:v30": "node test/v30.mjs",
+    "test:security": "node test/security.mjs"
   }
 }
-
-
-
-

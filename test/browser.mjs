@@ -22,11 +22,17 @@ const APP_PORT = 18802;
 const DEBUG_PORT = 9223;
 
 const CHROME_CANDIDATES = [
+  // 显式指定优先（CI / Linux / macOS）
+  process.env.CHROME_PATH,
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   `${process.env.LOCALAPPDATA}/Google/Chrome/Application/chrome.exe`,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ];
 
 const chromePath = CHROME_CANDIDATES.find((p) => p && existsSync(p));
@@ -119,6 +125,8 @@ const chrome = spawn(
   [
     '--headless=new',
     '--disable-gpu',
+    // Linux 容器 / CI 里常以 root 运行，Chrome 沙箱起不来
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-extensions',
@@ -229,10 +237,11 @@ console.log('== 页面加载 ==');
   await waitFor('界面渲染出生成按钮', () => evaluate(`!!document.querySelector("#generate-button")`));
 
   const title = await evaluate(`document.title`);
-  check('标题正确', title.includes('恐怖副本'), title);
+  check('标题正确', title.includes('歧路档案') && title.includes('副本'), title);
 
   const live = await evaluate(`document.querySelector(".model-live")?.textContent.trim()`);
-  check('侧栏显示已接入模型', live?.includes('已接入'), live);
+  // v2 起文案改成「AI 服务已连接」
+  check('侧栏显示已接入模型', /已接入|已连接/.test(live || ''), live);
 
   const bannerHidden = await evaluate(`document.querySelector("#demo-banner")?.hidden`);
   check('服务可用时隐藏演示横幅', bannerHidden === true);
@@ -254,7 +263,8 @@ console.log('== 页面加载 ==');
     `document.querySelector("#quick-level").selectedOptions[0]?.textContent.trim()`
   );
   check('默认维度是现实层', defaultDimension === '现实层', defaultDimension);
-  check('默认难度是微恐', defaultLevel === '微恐', String(defaultLevel));
+  // v2 起 select 的 value 是难度 key（mild…），显示文字才是「微恐」
+  check('默认难度是微恐', defaultLevel === 'mild' && /微恐/.test(defaultLevelLabel || ''), `${defaultLevel} / ${defaultLevelLabel}`);
   check('默认难度显示为「新手·微恐」', defaultLevelLabel === '新手·微恐', String(defaultLevelLabel));
 
   const labels = await evaluate(
@@ -283,12 +293,12 @@ console.log('== 难度会改变档案体量 ==');
 
   await evaluate(`(() => {
     const sel = document.querySelector("#quick-level");
-    sel.value = "极致";
+    sel.value = "nightmare"; // 恐怖题材下显示为「极致」
     sel.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   })()`);
   const hardHint = await evaluate(`document.querySelector("#difficulty-shape")?.textContent || ""`);
-  check('切到极致体量跟着变', /规则 6-8 条/.test(hardHint) && /怪物 3-4 个/.test(hardHint), hardHint);
+  check('切到极致体量跟着变', /规则 6-8 条/.test(hardHint) && /实体 3-4 个/.test(hardHint), hardHint);
 
   // 切回默认，避免影响后面的生成用例
   await evaluate(`(() => {
@@ -369,7 +379,8 @@ console.log('== 点「开始生成」 ==');
   check('控制台里有耗时汇总', /总耗时/.test(consoleText), consoleText.slice(-120));
 
   const stageChips = await evaluate(`Array.from(document.querySelectorAll("#console-stages .stage-chip")).map((c) => c.textContent)`);
-  check('阶段走到完成', stageChips.some((t) => t.includes('完成')), JSON.stringify(stageChips));
+  // 最后一个阶段现在是「文本成稿」（配图在后台继续）
+  check('阶段走到完成', stageChips.some((t) => /完成|成稿/.test(t)), JSON.stringify(stageChips));
 
   // 增量必须合并进同一个流块。
   // 早先每批 flush 都新建块，屏幕上会出现一排重复的「产出」标签。
@@ -1120,7 +1131,7 @@ console.log('== 演示模式：没有模型服务时的回退 ==');
   await waitFor('演示实例界面就绪', () => evaluate(`!!document.querySelector("#generate-button")`), 15000);
 
   const badge = await evaluate(`document.querySelector(".model-live")?.textContent.trim()`);
-  check('侧栏显示静态演示', badge?.includes('静态演示'), badge);
+  check('侧栏显示静态演示', /静态演示|演示模式/.test(badge || ''), badge);
 
   const bannerVisible = await evaluate(`document.querySelector("#demo-banner")?.hidden === false`);
   check('演示横幅可见', bannerVisible === true);

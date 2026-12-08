@@ -23,10 +23,16 @@ const DEBUG_PORT = 9555;
 const DATA_DIR = mkdtempSync(join(tmpdir(), 'dread-bauth-'));
 
 const CHROME_CANDIDATES = [
+  // 显式指定优先（CI / Linux / macOS）
+  process.env.CHROME_PATH,
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   `${process.env.LOCALAPPDATA}/Google/Chrome/Application/chrome.exe`,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ];
 const chromePath = CHROME_CANDIDATES.find((p) => p && existsSync(p));
 if (!chromePath) {
@@ -110,6 +116,8 @@ const chromeProc = spawn(
   [
     '--headless=new',
     '--disable-gpu',
+    // Linux 容器 / CI 里常以 root 运行，Chrome 沙箱起不来
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     '--no-first-run',
     '--no-default-browser-check',
     `--remote-debugging-port=${DEBUG_PORT}`,
@@ -861,19 +869,29 @@ console.log('== 删除云端副本 ==');
   const hasDelete = await evaluate(`Boolean(document.querySelector("[data-delete-case]"))`);
   check('云端卡片有删除按钮', hasDelete === true);
 
+  // 前面的「导入」用例会多出几份云端副本，所以不能再假设删一份就清空：
+  // 记下被删的那一份，只验证它消失、总数减一。
+  // 计数以服务端为准：导入的副本和原副本 id 相同，档案库按 id 去重只显示一张卡片，
+  // 删掉一张后同 id 的另一份会顶上来，数界面上的按钮不可靠
+  const before = await evaluate(`fetch('/api/cases').then((r) => r.json()).then((j) => (j.cases || []).length)`);
+  const targetKey = await evaluate(`document.querySelector("[data-delete-case]").dataset.deleteCase`);
+
   // 确认框在无头里会挂住，先替换成"总是确认"
   await evaluate(`window.confirm = () => true`);
   await evaluate(`document.querySelector("[data-delete-case]").click()`);
 
   const gone = await waitFor(
-    '云端卡片消失',
-    () => evaluate(`!document.querySelector('[data-delete-case]')`),
+    '被删的云端卡片消失',
+    () => evaluate(`!document.querySelector('[data-delete-case="${targetKey}"]')`),
     15000
   );
   check('删除后面档案库里就没有了', gone === true);
 
-  const cloudGone = await evaluate(`!Array.from(document.querySelectorAll(".library-card")).some((c) => c.dataset.kind === "cloud")`);
-  check('云端副本数归零', cloudGone === true);
+  const after = await evaluate(`fetch('/api/cases').then((r) => r.json()).then((j) => (j.cases || []).length)`);
+  check('云端副本数减一', after === before - 1, `${before} → ${after}`);
+
+  const serverGone = await evaluate(`fetch('/api/cases').then((r) => r.json()).then((j) => !(j.cases || []).some((c) => c.caseKey === ${JSON.stringify(targetKey)}))`);
+  check('服务端也删掉了', serverGone === true);
 }
 
 /* ─────────────────────────────────────── 登出 ─────────────────────── */

@@ -19,10 +19,6 @@ import { dirname } from 'node:path';
 let db = null;
 
 const SCHEMA = `
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
--- 多个连接同时写时等一会儿，而不是立刻抛 SQLITE_BUSY
-PRAGMA busy_timeout = 5000;
 
 CREATE TABLE IF NOT EXISTS users (
   id            TEXT PRIMARY KEY,
@@ -142,8 +138,23 @@ export function openDb(file) {
   if (db) return db;
   mkdirSync(dirname(file), { recursive: true });
   db = new DatabaseSync(file);
-  db.exec(SCHEMA);
-  migrate(db);
+  // busy_timeout 必须最先设：之前写在 SCHEMA 里 journal_mode 之后，
+  // 两个实例同时打开新库时，后一个在切 WAL / 建表 / 加列时会直接 SQLITE_BUSY 或
+  // "duplicate column name" 崩掉（CI 上 multi-instance 偶发失败就是这个）
+  db.exec('PRAGMA busy_timeout = 5000');
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA foreign_keys = ON');
+  // 建表与迁移放进一个 IMMEDIATE 事务：多个进程同时启动时串行执行，
+  // 后来的那个看到的已经是迁移完的表结构
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(SCHEMA);
+    migrate(db);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
   return db;
 }
 
@@ -1379,7 +1390,14 @@ export function deleteUserAccount(userId) {
 export function purgeGuestAccounts(beforeIso) {
   const d = getDb();
   const rows = d
-    .prepare("SELECT id, username FROM users WHERE username LIKE 'guest\\_%' ESCAPE '\\' AND created_at < ?")
+    // 游客账号一定没有密码也没绑 linux.do；多加这两个条件，即使历史上有人注册了
+    // guest_ 开头的真实账号，也不会被当成游客连数据一起删掉
+    .prepare(
+      `SELECT id, username FROM users
+        WHERE username LIKE 'guest\\_%' ESCAPE '\\'
+          AND password_hash IS NULL AND linuxdo_sub IS NULL
+          AND created_at < ?`
+    )
     .all(beforeIso);
   const files = [];
   for (const row of rows) {
@@ -1450,10 +1468,15 @@ export function getWorldState(userId, scopeKey) {
   }
 }
 
+export const WORLD_STATE_MAX_CHARS = 16_000;
+
 export function saveWorldState(userId, scopeKey, state) {
   if (!userId || !scopeKey || !state || typeof state !== 'object') return false;
   const now = new Date().toISOString();
-  const payload = JSON.stringify(state).slice(0, 16_000);
+  // 之前直接 slice 截断：超长时存进去的是半截 JSON，读出来变成 null，状态静默丢失。
+  // 现在超长就拒绝，由调用方告诉客户端。
+  const payload = JSON.stringify(state);
+  if (payload.length > WORLD_STATE_MAX_CHARS) return false;
   getDb()
     .prepare(
       `INSERT INTO world_states (user_id, scope_key, state_json, updated_at)

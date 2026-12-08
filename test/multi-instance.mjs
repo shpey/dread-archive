@@ -48,7 +48,8 @@ async function waitFor(label, fn, timeoutMs = 20000) {
 const children = [];
 function startServer(port) {
   const child = spawn(process.execPath, [join('server', 'server.mjs')], {
-    stdio: 'ignore',
+    // stderr 保留：实例起不来时能看到原因，而不是只有一句"等待超时"
+    stdio: ['ignore', 'ignore', 'inherit'],
     env: {
       ...process.env,
       PORT: String(port),

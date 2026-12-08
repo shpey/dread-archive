@@ -68,6 +68,13 @@ npm run build && npm run start:demo
 | `UPSTREAM_TIMEOUT_MS` | 否 | 上游超时，默认 300000（5 分钟） |
 | `PORT` | 否 | 默认 18730 |
 | `HOST` | 否 | 默认 127.0.0.1（生产环境交给 nginx 反代） |
+| `TRUST_PROXY` | 否 | 信任几层反向代理的 `X-Forwarded-For`，默认 1（前面一层 nginx）；服务直接暴露时设 0 |
+| `AUTH_RATE_PER_IP` | 否 | 登录 / 注册每 IP 每 15 分钟次数，默认 30，0 = 不限 |
+| `ASSIST_DAILY_CAP` | 否 | 局部重生成 / AI 审查 / NPC 交涉的全站每日模型调用上限，默认 1000，0 = 不限 |
+| `RECORD_BODY_BYTES` | 否 | 携带整份副本的请求体上限，默认 262144（256KB） |
+| `STATS_TOKEN` | 否 | `/api/stats` 的口令；不设则只允许本机访问 |
+
+> 数值型变量写成空值（如 `PORT=`）等同于不设置，使用默认值。
 
 ### 为什么 `MAX_TOKENS` 建议留空
 
@@ -80,30 +87,76 @@ npm run build && npm run start:demo
 
 ---
 
-## 三、目录结构
+## 三、目录结构与架构（v3.1）
 
 ```
-apps/dread-archive/
-├── index.html            页面骨架（单一入口，视图由 JS 渲染到 #view-root）
+dread-archive/
+├── index.html              页面骨架（单一入口，视图由 JS 渲染到 #view-root）
 ├── src/
-│   ├── app.js            全部前端逻辑：视图、表单、生成状态机、档案库
-│   └── styles.css        视觉与响应式
-├── assets/               背景图与副本封面（构建时拷进 dist/）
-├── scripts/build.mjs     构建：src/ + index.html + assets/ → dist/
-├── dist/                 构建产物（.gitignore 忽略，由 npm run build 生成）
+│   ├── app/                前端（原生 ES 模块，33 个文件，按职责拆分）
+│   │   ├── main.js         入口；import 顺序即打包顺序
+│   │   ├── state.js        跨模块共享的可变状态（appState）
+│   │   ├── dom.js / markup.js / storage.js / network.js   基础设施
+│   │   ├── account*.js     账号、登录、导入导出、注销
+│   │   ├── generation.js / console.js / service*.js      生成流程与 SSE 构造过程
+│   │   ├── workbench.js / views.js / render.js           工作台与视图渲染
+│   │   ├── play*.js / replay.js / daily.js               试玩、对局记录、回放、每日副本
+│   │   ├── art.js          配图
+│   │   ├── share*.js       分享与只读分享页
+│   │   ├── casebook.js / creator-studio.js / v2-editor.js / edit-sheet.js / export.js
+│   │   └── boot.js         启动
+│   ├── play-engine.mjs     试玩引擎（前后端共用，纯函数）
+│   ├── play-config.mjs     试玩数值配置
+│   ├── case-auditor.mjs    副本逻辑审查 / 世界观抽取（前后端共用）
+│   ├── creator-export.mjs  系列导出
+│   └── styles.css
+├── assets/                 背景图与副本封面（构建时拷进 dist/）
+├── scripts/build.mjs       构建：校验模块导入导出 → 按 main.js 顺序打包成 dist/app.js
+├── dist/                   构建产物（.gitignore 忽略）
 ├── server/
-│   ├── catalog.mjs       维度、难度、恐怖来源等**唯一配置来源**
-│   ├── prompt.mjs        由参数组装提示词
-│   ├── validate.mjs      模型输出校验与归一化
-│   └── server.mjs        HTTP 服务：/api/generate、/api/meta、/api/health、静态文件
+│   ├── server.mjs          进程入口：打开数据库、启动 HTTP、定时清理、优雅退出
+│   ├── config.mjs          **唯一**读取环境变量的地方（所有数值都有上下限与默认值）
+│   ├── router.mjs          路由分发 + 统一错误兜底
+│   ├── routes/             每组接口一个文件：auth / account / cases / generate /
+│   │                       images / plays / share / world / meta / static
+│   ├── lib/                http（JSON 响应、读请求体、Origin 校验、客户端 IP）、
+│   │                       rate-limit（滑动窗口限流）、quota（各类额度）、
+│   │                       upstream（模型调用）、files、metrics
+│   ├── db.mjs              node:sqlite 数据访问与迁移
+│   ├── auth.mjs / oauth.mjs  账号、会话、游客身份、linux.do OIDC
+│   ├── imagery.mjs         生图队列
+│   ├── catalog.mjs         维度、难度、恐怖来源等**唯一配置来源**
+│   ├── prompt.mjs          提示词组装
+│   ├── validate.mjs        模型输出校验与归一化
+│   └── daykey.mjs          北京时间自然日
 ├── test/
-│   ├── selftest.mjs      纯逻辑自检（不需要模型、不需要网络）
-│   ├── integration.mjs   假上游跑通整条接入链路
-│   ├── browser.mjs       无头 Chrome 真实点击验收
-│   └── mock-upstream.mjs 可独立启动的假模型上游
-├── .env.example          环境变量模板
-└── DEVELOPMENT_PROMPT.md 本项目的需求说明（原样保留）
+│   ├── run-all.mjs         统一入口：先构建，再逐个跑套件并汇总
+│   ├── selftest.mjs        纯逻辑自检
+│   ├── security.mjs        v3.1 安全修复回归
+│   ├── *.mjs               各接口 / 并发 / 备份 / 优雅退出等集成测试
+│   ├── browser*.mjs        无头 Chrome 验收（需要 Chrome，可用 CHROME_PATH 指定）
+│   └── mock-*.mjs          假模型 / 假生图上游
+├── tools/                  备份、部署、线上探测脚本
+├── deploy/                 systemd 单元
+├── .github/workflows/ci.yml  CI：Node 22/24 跑 test:ci
+└── .env.example            环境变量模板
 ```
+
+**零第三方依赖**：后端只用 Node 内置模块（`node:http`、`node:sqlite`、`node:crypto`），
+前端是原生 HTML / CSS / JS。`package.json` 没有 `dependencies`。
+
+### 前端怎么加载
+
+- 开发：`src/app/*.js` 是标准 ES 模块，可以直接 `<script type="module" src="/src/app/main.js">` 加载调试。
+- 发布：`npm run build` 先静态检查「每个具名导入都真的被导出」，再按 `main.js` 的导入顺序
+  拼成一个 `dist/app.js`（经典脚本、单文件、和 v3.0 的加载方式一致）。
+- 多个模块要改写的全局变量统一放在 `state.js` 的 `appState` 上（ES 模块的导入绑定是只读的）。
+
+### 后端请求链路
+
+`server.mjs` → `router.mjs`（按路径分发，所有异常在这里兜底成 500 JSON）→ `routes/*`
+→ `lib/http.mjs`（读请求体、Origin 校验）/ `lib/quota.mjs`（限流与额度）→ `db.mjs`。
+所有配置从 `config.mjs` 读取，其它模块不直接碰 `process.env`。
 
 ---
 
@@ -525,8 +578,12 @@ npm run test:multi-instance  # 两进程共用一个库（4 项）
 npm run test:browser         # 无头 Chrome 基础验收（130 项）
 npm run test:browser:auth    # 账号 + 配图的真实浏览器验收（87 项）
 npm run test:graceful        # 优雅关停（6 项，仅 Linux）
-npm run test:all             # 全部
+npm run test:security        # v3.1 安全修复、并发建库与静态缓存回归（38 项）
+npm run test:all             # 全部（含浏览器套件；先构建再逐个跑，最后汇总）
+npm run test:ci              # 除浏览器外的全部套件（CI 跑这个）
 ```
+
+浏览器套件找不到 Chrome 时可以指定：`CHROME_PATH=/path/to/chrome npm run test:browser`。
 
 全部用例都不需要真实模型、不花钱、不依赖外网（浏览器套件用本机 Chrome）。
 

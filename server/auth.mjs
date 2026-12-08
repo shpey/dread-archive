@@ -63,6 +63,9 @@ export function validateUsername(name) {
   const value = String(name || '').trim();
   if (value.length < 3 || value.length > 24) return { ok: false, error: '用户名需要 3-24 个字符' };
   if (!/^[A-Za-z0-9_\u4e00-\u9fa5-]+$/.test(value)) return { ok: false, error: '用户名只能包含中英文、数字、下划线和连字符' };
+  // guest_ 是游客隐藏账号的命名空间：真实账号占用它会被当成游客（不能分享、
+  // 不能注销），并在游客清理时连同数据一起被删掉
+  if (/^guest_/i.test(value)) return { ok: false, error: '用户名不能以 guest_ 开头' };
   return { ok: true, value };
 }
 
@@ -275,7 +278,13 @@ export function readCookie(req, name) {
   for (const part of String(raw).split(';')) {
     const index = part.indexOf('=');
     if (index === -1) continue;
-    if (part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
+    if (part.slice(0, index).trim() !== name) continue;
+    // 非法百分号编码之前会直接抛出，任何带这种 cookie 的 API 请求都变成 500
+    try {
+      return decodeURIComponent(part.slice(index + 1).trim());
+    } catch {
+      return null;
+    }
   }
   return null;
 }
