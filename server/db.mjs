@@ -100,6 +100,14 @@ CREATE TABLE IF NOT EXISTS shares (
 CREATE INDEX IF NOT EXISTS idx_shares_case ON shares(case_key);
 
 /* V3.0 跨周目动态世界记忆：按用户 × 副本（或样例编号）隔离保存 NPC 记忆、态度与势力好感度。 */
+/* v4「它知道你」：开局问卷的答案。只有正式账号、且玩家选了「保存到账号」才会有这一行。
+   存的是清洗后的短文本；不进导出、不进分享、不发给模型。 */
+CREATE TABLE IF NOT EXISTS profiles (
+  user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  answers    TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS world_states (
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   scope_key  TEXT NOT NULL,
@@ -142,7 +150,18 @@ export function openDb(file) {
   // 两个实例同时打开新库时，后一个在切 WAL / 建表 / 加列时会直接 SQLITE_BUSY 或
   // "duplicate column name" 崩掉（CI 上 multi-instance 偶发失败就是这个）
   db.exec('PRAGMA busy_timeout = 5000');
-  db.exec('PRAGMA journal_mode = WAL');
+  // 切 WAL 时若另一个进程正在切，SQLite 可能绕过 busy_timeout 直接返回 SQLITE_BUSY
+  // （Node 24 的 CI 上出现过 "database is locked"），所以这里自己重试
+  for (let attempt = 0; ; attempt++) {
+    try {
+      db.exec('PRAGMA journal_mode = WAL');
+      break;
+    } catch (err) {
+      const busy = err && (err.errcode === 5 || err.errcode === 6 || /locked|busy/i.test(String(err.message)));
+      if (!busy || attempt >= 50) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
   db.exec('PRAGMA foreign_keys = ON');
   // 建表与迁移放进一个 IMMEDIATE 事务：多个进程同时启动时串行执行，
   // 后来的那个看到的已经是迁移完的表结构
@@ -197,6 +216,8 @@ function migrate(d) {
   ensureColumn(d, 'shares', 'expires_at', 'TEXT');
   // 忘了密码时的自救通道：存的也是 scrypt 哈希，用一次就清掉
   ensureColumn(d, 'users', 'recovery_hash', 'TEXT');
+  // v4：对局里「它」的回放数据（槽位名 + 开局记忆 + 每回合采纳的模型意图）；老记录为空 = 没有对手
+  ensureColumn(d, 'plays', 'adversary', 'TEXT');
   // 索引必须等列补好再建：老库上先建索引会报 "no such column"
   d.exec('CREATE INDEX IF NOT EXISTS idx_plays_day ON plays(challenge_day, created_at DESC)');
   d.exec('CREATE INDEX IF NOT EXISTS idx_cases_parent ON cases(parent_key)');
@@ -671,7 +692,10 @@ export function importUserData(userId, payload) {
       }
       const newKey = uuid();
       keyMap.set(String(item.caseKey || newKey), newKey);
-      insertCase({ caseKey: newKey, userId, record, parentKey: null });
+      // 没有展示编号的（手写 / 别的工具导出的）补一个，否则档案库卡片没有编号可显示。
+      // 编号撞了也没关系：档案库按 caseKey 区分云端副本，编号只是展示用
+      const stored = record.id ? record : { ...record, id: `CASE-${String(100 + crypto.getRandomValues(new Uint32Array(1))[0] % 900)}` };
+      insertCase({ caseKey: newKey, userId, record: stored, parentKey: null });
       casesImported += 1;
     }
 
@@ -936,12 +960,46 @@ export function incrementShareViews(token) {
 
 /* ─────────────────────────────────────────── 对局记录 ───────────────── */
 
+function parseAdversary(text) {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/* ── v4 个人问卷 ── */
+
+export function getProfile(userId) {
+  const row = getDb().prepare('SELECT answers, updated_at FROM profiles WHERE user_id = ?').get(userId);
+  if (!row) return null;
+  try {
+    return { answers: JSON.parse(row.answers), updatedAt: row.updated_at };
+  } catch {
+    return null;
+  }
+}
+
+export function saveProfile(userId, answers) {
+  getDb()
+    .prepare(
+      `INSERT INTO profiles (user_id, answers, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET answers = excluded.answers, updated_at = excluded.updated_at`
+    )
+    .run(userId, JSON.stringify(answers), nowIso());
+}
+
+export function deleteProfile(userId) {
+  return Number(getDb().prepare('DELETE FROM profiles WHERE user_id = ?').run(userId).changes || 0) > 0;
+}
+
 export function insertPlay(play) {
   const id = uuid();
   getDb()
     .prepare(
-      `INSERT INTO plays (id, case_key, challenge_day, user_id, record_id, title, difficulty, choices, turns, clue, sanity, time_left, ending_kind, ending_title, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO plays (id, case_key, challenge_day, user_id, record_id, title, difficulty, choices, turns, clue, sanity, time_left, ending_kind, ending_title, adversary, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       id,
@@ -958,6 +1016,7 @@ export function insertPlay(play) {
       play.timeLeft,
       play.endingKind,
       play.endingTitle || null,
+      play.adversary ? JSON.stringify(play.adversary) : null,
       nowIso()
     );
   return id;
@@ -979,6 +1038,7 @@ export function listPlays(userId, { caseKey = null, limit = 30 } = {}) {
     title: row.title,
     difficulty: row.difficulty,
     choices: JSON.parse(row.choices),
+    adversary: parseAdversary(row.adversary),
     turns: row.turns,
     clue: row.clue,
     sanity: row.sanity,
@@ -1112,6 +1172,7 @@ export function listPlaysByDay(userId, day, limit = 30) {
       title: row.title,
       difficulty: row.difficulty,
       choices: JSON.parse(row.choices),
+      adversary: parseAdversary(row.adversary),
       turns: row.turns,
       clue: row.clue,
       sanity: row.sanity,

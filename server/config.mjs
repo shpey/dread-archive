@@ -127,6 +127,14 @@ export const TRUST_PROXY_HOPS = toInt(process.env.TRUST_PROXY, 1, 0, 10);
  */
 export const ASSIST_DAILY_CAP = toInt(process.env.ASSIST_DAILY_CAP, 1000, 0, 1_000_000);
 
+/**
+ * v4「它」：每回合一次模型调用，比 NPC 交涉频繁得多，所以单独计数，不挤占 ASSIST_DAILY_CAP。
+ * 站级每日上限（0 = 不用模型，一律启发式）与每 IP 每小时上限（0 = 不限）。
+ * 任何一个用尽，对手自动降级为启发式，游戏不中断。
+ */
+export const ADVERSARY_DAILY_CAP = toInt(process.env.ADVERSARY_DAILY_CAP, 3000, 0, 1_000_000);
+export const ADVERSARY_RATE_PER_IP = toInt(process.env.ADVERSARY_RATE_PER_IP, 240, 0, 100_000);
+
 /** 登录 / 注册尝试：每 IP 每 15 分钟上限（0 = 不限）。之前不限，可以无限次撞密码 */
 export const AUTH_RATE_PER_IP = toInt(process.env.AUTH_RATE_PER_IP, 30, 0, 10_000);
 

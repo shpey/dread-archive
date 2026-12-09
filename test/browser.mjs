@@ -516,9 +516,29 @@ console.log('== 键盘可达 ==');
   check('输入框在表单内（回车可提交）', enterSubmits === true);
 }
 
-console.log('== 试玩：有状态、有资源、会失败 ==');
+console.log('== 它知道你：开局问卷（可跳过）==');
 {
   await evaluate(`document.querySelector('[data-action="play"]').click()`);
+  await waitFor('问卷出现', () => evaluate(`!!document.querySelector("#quiz-form")`), 15000);
+  const quiz = await evaluate(`(() => ({
+    qs: document.querySelectorAll('.quiz-q').length,
+    privacy: document.querySelector('.quiz-privacy')?.textContent || '',
+    skip: Boolean(document.querySelector('[data-quiz="skip"]')),
+    local: document.querySelector('.quiz-local')?.textContent || '',
+  }))()`);
+  check('问卷 5–7 题', quiz.qs >= 5 && quiz.qs <= 7, String(quiz.qs));
+  check('问卷说明用途：不写进副本、不发给模型', /不会写进副本/.test(quiz.privacy) && /不会发给模型/.test(quiz.privacy), quiz.privacy.slice(0, 80));
+  check('未登录：说明答案只存本机', /只会存在这台设备/.test(quiz.local), quiz.local);
+  check('可以整份跳过', quiz.skip);
+  await evaluate(`document.querySelector('[data-quiz="skip"]').click()`);
+  await waitFor('跳过后进入试玩', () => evaluate(`!!document.querySelector(".play-shell")`), 15000);
+  const after = await evaluate(`({ skipped: localStorage.getItem('qilu-profile-skipped'), profile: localStorage.getItem('qilu-profile-v1') })`);
+  check('跳过：记住了，不存任何答案', after.skipped === '1' && after.profile === null, JSON.stringify(after));
+  check('试玩里有「它」', Boolean(await evaluate(`document.querySelector('.adv-hud')?.textContent.includes('它')`)));
+}
+
+console.log('== 试玩：有状态、有资源、会失败 ==');
+{
   await waitFor('试玩视图渲染', () => evaluate(`!!document.querySelector(".play-shell")`), 15000);
 
   const initial = await evaluate(`(() => {
@@ -815,6 +835,19 @@ console.log('== 战绩册（未登录但留有游客记录）==');
   );
   check('未登录也能进战绩册', state.kind === 'rows' || state.kind === 'empty', JSON.stringify(state));
   check('有记录就展示通关率', state.kind !== 'rows' || state.hasRate === true, JSON.stringify(state));
+
+  // 停在战绩册上不能一直拉接口：以前「渲染 → 拉汇总 → 重绘 → 再拉」无限循环，每秒几百个请求
+  const polls = await evaluate(`(async () => {
+    // 默认缓冲只有 250 条，满了就不再记，旧代码会被误判为「没再拉」
+    performance.setResourceTimingBufferSize(100000);
+    performance.clearResourceTimings();
+    const entries = () => performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/plays/summary')).length;
+    await new Promise((r) => setTimeout(r, 300));
+    const before = entries();
+    await new Promise((r) => setTimeout(r, 2000));
+    return entries() - before;
+  })()`);
+  check('停在战绩册 2 秒内不重复拉汇总', polls <= 1, `${polls} 次`);
 
   await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
   await sleep(500);
@@ -1289,6 +1322,98 @@ console.log('== 内容自检提示 ==');
   // 复原，别影响后续视图
   await evaluate(`(() => { const b = document.querySelector('#content-warnings'); if (b) { b.hidden = true; b.innerHTML = ''; } return true; })()`);
 }
+console.log('== v4「它」：答问卷 → 被它叫出名字 → 背叛 → 揭示 → 回放 → 清除答案 ==');
+{
+  // 干净开局：清掉中途存档，回工作台再进试玩
+  await evaluate(`(() => { Object.keys(localStorage).filter((k) => k.startsWith('qilu-play-')).forEach((k) => localStorage.removeItem(k)); document.querySelector('[data-nav="workbench"]')?.click(); return true; })()`);
+  await waitFor('回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 10000);
+  await evaluate(`document.querySelector('[data-action="play"]').click()`);
+  await waitFor('进入试玩', () => evaluate(`!!document.querySelector(".play-shell")`), 15000);
+  check('开局有「它知道你」入口', Boolean(await evaluate(`document.querySelector('[data-play="profile"]')`)));
+  await evaluate(`document.querySelector('[data-play="profile"]').click()`);
+  await waitFor('问卷出现', () => evaluate(`!!document.querySelector("#quiz-form")`), 10000);
+  await evaluate(`(() => {
+    const set = (n, v) => { const el = document.querySelector('#quiz-form input[name="' + n + '"]'); el.value = v; };
+    set('floor', '7'); set('sound', '滴水声'); set('name', '阿杰<img src=x onerror=alert(1)>'); set('road', '梧桐路');
+    // 记下之后所有请求体：答案一个字都不能出这台设备
+    window.__bodies = [];
+    const f = window.fetch;
+    window.fetch = (u, o) => { window.__bodies.push(String(u) + ' ' + String(o?.body || '')); return f(u, o); };
+    document.querySelector('[data-quiz="submit"]').click();
+    return true;
+  })()`);
+  await waitFor('答完进入试玩', () => evaluate(`!!document.querySelector(".play-shell")`), 10000);
+  const stored = await evaluate(`JSON.parse(localStorage.getItem('qilu-profile-v1') || 'null')`);
+  check('答案只存在本机，且已清洗', stored && stored.name && !/[<>=]/.test(stored.name) && stored.road === '梧桐路', JSON.stringify(stored));
+
+  // 一路照它的话做：最容易被背叛
+  const seen = await evaluate(`(async () => {
+    const out = { marks: [], betrayOverlay: false, ai: false, turns: 0 };
+    for (let i = 0; i < 30; i += 1) {
+      if (document.querySelector('.play-ending')) break;
+      if (document.querySelector('.play-choices[data-busy="true"]')) { await new Promise((r) => setTimeout(r, 120)); i -= 1; continue; }
+      document.querySelectorAll('mark.known').forEach((m) => out.marks.push(m.textContent));
+      if (/模型推演/.test(document.querySelector('.adv-hud-mode')?.textContent || '')) out.ai = true;
+      const adviceLabel = document.querySelector('.play-voice-hint b')?.textContent?.trim();
+      const buttons = Array.from(document.querySelectorAll('[data-play-choice]'));
+      const pick = buttons.find((b) => adviceLabel && b.querySelector('.play-choice-label').textContent.trim() === adviceLabel)
+        || buttons.find((b) => b.dataset.playChoice === 'observe') || buttons[0];
+      if (!pick) break;
+      pick.click();
+      out.turns += 1;
+      await new Promise((r) => setTimeout(r, 350));
+      const ov = document.querySelector('.adv-overlay');
+      if (ov) { if (ov.dataset.kind === 'betray') out.betrayOverlay = true; ov.click(); }
+    }
+    out.ended = Boolean(document.querySelector('.play-ending'));
+    return out;
+  })()`);
+  check('这一局打完了', seen.ended, JSON.stringify(seen));
+  check('接了模型时由模型推演「它」', seen.ai === true);
+  check('它在中后期用到了你的答案（屏幕上）', seen.marks.some((m) => /阿杰|梧桐路|滴水声|7/.test(m)), JSON.stringify(seen.marks.slice(0, 6)));
+  check('答案里的标记没有被当成 HTML', !(await evaluate(`Boolean(document.querySelector('.play-shell img[src="x"]'))`)));
+  check('一路照做：背叛演出出现', seen.betrayOverlay === true, JSON.stringify(seen));
+  const reveal = await evaluate(`(() => {
+    const el = document.querySelector('.play-reveal');
+    return el ? { text: el.textContent, rows: el.querySelectorAll('.reveal-row').length, betrayed: el.dataset.betrayed, acts: el.querySelectorAll('.reveal-acts li').length } : null;
+  })()`);
+  check('结局揭示：它骗了你什么', reveal && /它骗了你什么/.test(reveal.text) && reveal.rows >= 1, JSON.stringify(reveal)?.slice(0, 160));
+  check('揭示：标出背叛', reveal?.betrayed === '1');
+  check('揭示：列出它每回合的真实行动', reveal && reveal.acts >= 2);
+  const bodies = await evaluate(`window.__bodies.join('\\n')`);
+  check('整局没有任何请求带出答案', !/阿杰|梧桐路|滴水声/.test(bodies), bodies.slice(0, 200));
+  check('对局记录带上了「它」的回放数据', /"adversary":\{"slots":\[/.test(bodies));
+
+  // 回放：能看到它每一步的真实行动
+  await waitFor('最近对局出现', () => evaluate(`Boolean(document.querySelector('[data-replay-id]'))`), 10000).catch(() => false);
+  if (await evaluate(`Boolean(document.querySelector('[data-replay-id]'))`)) {
+    await evaluate(`document.querySelector('[data-replay-id]').click()`);
+    await waitFor('回放视图', () => evaluate(`document.body.dataset.currentView === "replay"`), 10000);
+    await evaluate(`document.querySelector('[data-replay="next"]').click()`);
+    await sleep(200);
+    check('回放显示它这一步做了什么', Boolean(await evaluate(`document.querySelector('.replay-it')?.textContent.includes('它')`)));
+    await evaluate(`document.querySelector('[data-replay="end"]').click()`);
+    await sleep(200);
+    check('回放到结尾：揭示与当时一致', (await evaluate(`document.querySelector('.play-reveal')?.dataset.betrayed`)) === '1');
+    await evaluate(`document.querySelector('[data-replay="exit"]').click()`);
+    await waitFor('退出回放', () => evaluate(`document.body.dataset.currentView === "play"`), 10000);
+  } else {
+    // 本地副本（没存云端）不进「最近对局」；回放在 browser-auth 的云端/分享副本上验
+    console.log('  · 本地副本没有云端对局记录，回放留给 browser-auth 验');
+  }
+
+  // 清除我的答案
+  await evaluate(`document.querySelector('[data-play="profile"]').click()`);
+  await waitFor('问卷出现', () => evaluate(`!!document.querySelector('[data-quiz="clear"]')`), 10000);
+  await evaluate(`document.querySelector('[data-quiz="clear"]').click()`);
+  await waitFor('清除后回到试玩', () => evaluate(`!!document.querySelector(".play-shell")`), 10000);
+  const cleared = await evaluate(`({ p: localStorage.getItem('qilu-profile-v1'), skip: localStorage.getItem('qilu-profile-skipped'), text: document.querySelector('.play-shell').textContent })`);
+  check('清除：本机答案删掉', cleared.p === null && cleared.skip === '1', JSON.stringify({ p: cleared.p, skip: cleared.skip }));
+  check('清除：页面上不再出现答案', !/阿杰|梧桐路|滴水声/.test(cleared.text));
+  await evaluate(`document.querySelector('[data-play="back"]').click()`);
+  await waitFor('回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 10000);
+}
+
 console.log('== 页面无 JS 异常 ==');
 {
   check('没有未捕获异常或 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));

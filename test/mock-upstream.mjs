@@ -75,6 +75,35 @@ export const MOCK_RECORD = {
 
 // 被直接执行时起服务；被 import 时只导出数据
 // 用真实路径比较，别用字符串猜，否则从不同工作目录执行会判错
+/**
+ * v4：「它」的意图请求（system 里有「扮演对手「它」」）。
+ * 按视图确定性地给一个合法意图：先取信、再说假话、信任够了就背叛。
+ * 台词风格和本地启发式不同，冒烟时一眼能分出是谁在推演。
+ */
+export function mockAdversaryIntent(view) {
+  const acts = view?.legal?.acts || ['wait'];
+  const advice = (view?.legal?.adviceOptions || []).map((o) => o.id);
+  const label = (id) => (view?.legal?.adviceOptions || []).find((o) => o.id === id)?.label || id;
+  const who = view?.you?.disguise || '某人';
+  const named = (view?.legal?.tokens || []).includes('{{P.name}}');
+  const turn = Number(view?.player?.turn) || 0;
+  const bad = ['force', 'bold', 'follow'].find((x) => advice.includes(x)) || advice[0];
+  if (acts.includes('betray') && bad) {
+    return { act: 'betray', target: bad, truthful: false, line: `${who}把手搭在你肩上，像老朋友那样：「${named ? '{{P.name}}让我来接你。' : ''}别想了，${label(bad)}。」`, why: '它已经信我了' };
+  }
+  // 它的真话只引导冒险（legal.truthTargets），和本地启发式同一条规则
+  const risky = (view?.legal?.truthTargets || []).find((x) => advice.includes(x));
+  if (turn <= 2 && risky && acts.includes('whisper')) {
+    return { act: 'whisper', target: risky, truthful: true, line: `${who}用指节敲了敲墙：「这面墙是空的。${label(risky)}，别等。」`, why: '用真话换信任' };
+  }
+  if (turn % 3 === 0 && acts.includes('stalk')) return { act: 'stalk', why: '它没看见我' };
+  if (acts.includes('whisper') && bad) {
+    return { act: 'whisper', target: bad, truthful: false, line: `${who}没回头：「${named && turn >= 4 ? '{{P.name}}也走过这条路。' : '我在这儿待了很多年。'}${label(bad)}，别停。」`, why: '半真半假' };
+  }
+  const target = (view?.legal?.trapTargets || [])[0];
+  return target && acts.includes('trap') ? { act: 'trap', target, why: '你总是这么做' } : { act: 'wait', why: '等' };
+}
+
 const invokedDirectly =
   process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 
@@ -89,10 +118,27 @@ if (invokedDirectly) {
       }
 
       let wantsStream = false;
+      let parsedBody = null;
       try {
-        wantsStream = Boolean(JSON.parse(body).stream);
+        parsedBody = JSON.parse(body);
+        wantsStream = Boolean(parsedBody.stream);
       } catch {
         wantsStream = false;
+      }
+
+      const sys = String(parsedBody?.messages?.[0]?.content || '');
+      if (sys.includes('扮演对手「它」')) {
+        const userText = String(parsedBody.messages[1]?.content || '');
+        let view = null;
+        try {
+          view = JSON.parse(userText.slice(userText.indexOf('<state>') + 7, userText.indexOf('</state>')));
+        } catch {
+          view = null;
+        }
+        const out = Buffer.from(JSON.stringify({ choices: [{ message: { content: JSON.stringify(mockAdversaryIntent(view)) }, finish_reason: 'stop' }] }), 'utf8');
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': out.length });
+        res.end(out);
+        return;
       }
 
       // 流式：先吐几段思考，再吐正文，最后 [DONE]。

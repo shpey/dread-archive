@@ -37,9 +37,10 @@ function chatPayload(system, user, stream) {
  * @param {string} user
  * @returns {Promise<{ ok: true, text: string, finish: string | null } | { ok?: undefined, kind: string, status: number | string }>}
  */
-export async function callUpstream(system, user) {
+export async function callUpstream(system, user, { timeoutMs = CFG.upstreamTimeoutMs } = {}) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), CFG.upstreamTimeoutMs);
+  // 每回合都要等的调用（「它」）传更短的超时：等太久不如降级成启发式
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
 
   try {
     const res = await fetch(CFG.endpoint, {

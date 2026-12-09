@@ -17,6 +17,7 @@ import "./daily.js";
 import "./network.js";
 import "./viewport.js";
 import "./welcome.js";
+import "./profile.js";
 import "./play-record.js";
 import "./replay.js";
 import "./play.js";

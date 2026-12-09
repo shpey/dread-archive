@@ -20,7 +20,7 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const APP_DIR = path.join(projectRoot, 'src', 'app');
 
 /** 运行时动态 import 的独立模块，必须一起发出去 */
-const RUNTIME_MODULES = ['play-engine.mjs', 'play-config.mjs', 'creator-export.mjs', 'case-auditor.mjs'];
+const RUNTIME_MODULES = ['play-engine.mjs', 'play-config.mjs', 'adversary.mjs', 'personal.mjs', 'creator-export.mjs', 'case-auditor.mjs'];
 
 const IMPORT_RE = /^import\s+(?:([\s\S]*?)\s+from\s+)?["']([^"']+)["'];?[ \t]*\r?\n/gm;
 const EXPORT_DECL_RE = /^export\s+(?=(?:async\s+)?function\b|const\b|let\b|var\b|class\b)/gm;

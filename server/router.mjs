@@ -38,6 +38,7 @@ import {
 import { handleIllustrateBatch, handleIllustrate, handleCaseImages, serveMedia } from './routes/images.mjs';
 import { handleShareCreate, handleShareRevoke, handleSharedView, handleSharedArt, handleShortLink } from './routes/share.mjs';
 import { handleWorldState, handleNpcInteract } from './routes/world.mjs';
+import { handleAdversaryIntent, handleProfile } from './routes/adversary.mjs';
 import { handlePlayCreate, handlePlayList, handlePlaySummary } from './routes/plays.mjs';
 import { serveStatic } from './routes/static.mjs';
 
@@ -201,6 +202,17 @@ export async function route(req, res) {
     const actor = requireActor(req, res);
     if (!actor) return;
     return handleWorldState(req, res, actor.user, query);
+  }
+  /* ── v4：「它」的模型意图；「它知道你」的问卷答案 ── */
+  if (pathname === '/api/play/adversary' && method === 'POST') {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    return handleAdversaryIntent(req, res, actor.user);
+  }
+  if (pathname === '/api/profile') {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    return handleProfile(req, res, actor.user);
   }
   if (pathname === '/api/play/npc-interact' && method === 'POST') {
     const actor = requireActor(req, res);

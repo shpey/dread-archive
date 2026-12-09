@@ -579,6 +579,14 @@ console.log('== 分享链接 ==');
   check('分享页有试玩入口', playBtn === true);
 
   await evaluate(`document.querySelector('[data-action="play"]').click()`);
+  // v4：第一次进副本会先给一份可跳过的问卷；陌生人在分享页上同样可以跳过
+  const firstScreen = await waitFor(
+    '分享页出现问卷或试玩',
+    () => evaluate(`document.querySelector("#quiz-form") ? "quiz" : document.querySelector(".play-shell") ? "play" : ""`),
+    15000
+  );
+  check('分享页：开局前给出可跳过的问卷', firstScreen === 'quiz', firstScreen);
+  if (firstScreen === 'quiz') await evaluate(`document.querySelector('[data-quiz="skip"]').click()`);
   await waitFor('分享页进入试玩', () => evaluate(`!!document.querySelector(".play-shell")`), 15000);
   const sharedPlay = await evaluate(`(() => ({
     choices: document.querySelectorAll("[data-play-choice]").length,
@@ -608,6 +616,23 @@ console.log('== 分享链接 ==');
     return JSON.stringify({ ending, record, best, view: document.body.dataset.currentView });
   })()`);
   check('分享页也能记个人最佳', /个人最佳/.test(bestLine), bestLine);
+
+  // v4：结局揭示 + 回放里能看到「它」每一步的真实行动
+  check('分享页结算也有「它骗了你什么」', Boolean(await evaluate(`document.querySelector('.play-reveal')`)));
+  const replayReady = await waitFor('最近对局可回放', () => evaluate(`Boolean(document.querySelector('[data-replay-id]'))`), 10000).catch(() => false);
+  check('最近对局可回放', replayReady === true);
+  if (replayReady) {
+    const revealBefore = await evaluate(`document.querySelector('.play-reveal h3')?.textContent || ''`);
+    await evaluate(`document.querySelector('[data-replay-id]').click()`);
+    await waitFor('回放视图', () => evaluate(`document.body.dataset.currentView === "replay"`), 10000);
+    await evaluate(`document.querySelector('[data-replay="next"]').click()`);
+    await sleep(200);
+    check('回放显示它这一步做了什么', Boolean(await evaluate(`document.querySelector('.replay-it')?.textContent.includes('它')`)));
+    await evaluate(`document.querySelector('[data-replay="end"]').click()`);
+    await sleep(200);
+    const revealAfter = await evaluate(`document.querySelector('.play-reveal h3')?.textContent || ''`);
+    check('回放到结尾：揭示与当时一致', revealAfter && revealAfter === revealBefore, `${revealBefore} | ${revealAfter}`);
+  }
 
   // 回到工作台，后面还要继续测删除
   await send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` });
@@ -731,6 +756,52 @@ console.log('== 分享链接 ==');
     await sleep(800);
     const afterCount = await evaluate(`fetch('/api/account/summary').then(r => r.json()).then(d => d.overview.cases)`);
     check('导入后副本数增加', afterCount === beforeCount + 1, `${beforeCount} → ${afterCount}`);
+
+    // 编号撞车的导入：备份里一份副本与账号里已有副本同编号、但标题不同（比如导出后改过标题）。
+    // 以前档案库按编号去重，导入成功了却看不到那张卡片，像是导入失败。现在两张都要在。
+    const clash = await evaluate(`(async () => {
+      const list = await fetch('/api/cases').then((r) => r.json());
+      const base = (list.cases || []).find((c) => c.id);
+      if (!base) return { error: 'no cloud case with id' };
+      const payload = {
+        format: 'dread-archive/v1',
+        cases: [{ record: { ...base, caseKey: undefined, title: base.title + '（导入的另一版）' } }],
+        plays: [],
+      };
+      const dt = new DataTransfer();
+      dt.items.add(new File([JSON.stringify(payload)], 'clash.json', { type: 'application/json' }));
+      const input = document.querySelector('#import-file');
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      for (let i = 0; i < 80; i += 1) {
+        await new Promise((r) => setTimeout(r, 100));
+        const t = document.querySelector('#toast')?.textContent || '';
+        if (t.includes('已导入 1 份')) break;
+      }
+      return { id: base.id, title: base.title, toast: document.querySelector('#toast')?.textContent || '' };
+    })()`);
+    check('同编号不同标题的备份能导入', /已导入 1 份/.test(clash.toast || ''), JSON.stringify(clash));
+    await sleep(600);
+    await evaluate(`document.querySelector('[data-nav="cases"]').click()`);
+    await waitFor('档案库渲染（撞号）', () => evaluate(`document.querySelectorAll(".library-card").length > 0`), 10000);
+    const clashCards = await evaluate(`(() => {
+      const cards = Array.from(document.querySelectorAll('.library-card[data-kind="cloud"]'));
+      const hits = cards.filter((c) => c.querySelector('.case-id')?.textContent.startsWith(${JSON.stringify(clash.id || '')} + ' '));
+      return { count: hits.length, keys: new Set(hits.map((c) => c.dataset.caseKey)).size, titles: hits.map((c) => c.querySelector('h2')?.textContent) };
+    })()`);
+    check('同编号的两份云端副本都显示', clashCards.count >= 2 && clashCards.keys === clashCards.count, JSON.stringify(clashCards));
+    // 点开导入的那一份，打开的必须是它本身，而不是同编号的另一份
+    const opened = await evaluate(`(() => {
+      const card = Array.from(document.querySelectorAll('.library-card[data-kind="cloud"]')).find((c) => c.querySelector('h2')?.textContent.endsWith('（导入的另一版）'));
+      if (!card) return 'no-card';
+      card.querySelector('[data-open]').click();
+      return 'clicked';
+    })()`);
+    await sleep(600);
+    const openedTitle = await evaluate(`document.querySelector('#case-title')?.textContent || ''`);
+    check('打开撞号副本时打开的是被点的那一份', opened === 'clicked' && openedTitle.includes('（导入的另一版）'), `${opened} / ${openedTitle}`);
+    await evaluate(`document.querySelector('[data-nav="account"]').click()`);
+    await sleep(600);
 
   }
 /* ─────────────────────────────────────── 战绩册 ───────────────────── */
@@ -871,8 +942,7 @@ console.log('== 删除云端副本 ==');
 
   // 前面的「导入」用例会多出几份云端副本，所以不能再假设删一份就清空：
   // 记下被删的那一份，只验证它消失、总数减一。
-  // 计数以服务端为准：导入的副本和原副本 id 相同，档案库按 id 去重只显示一张卡片，
-  // 删掉一张后同 id 的另一份会顶上来，数界面上的按钮不可靠
+  // 计数以服务端为准，只认被删的那一份 caseKey
   const before = await evaluate(`fetch('/api/cases').then((r) => r.json()).then((j) => (j.cases || []).length)`);
   const targetKey = await evaluate(`document.querySelector("[data-delete-case]").dataset.deleteCase`);
 

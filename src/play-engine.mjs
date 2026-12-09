@@ -24,6 +24,22 @@
  */
 
 import { RESOURCE_DEFAULTS, DIFFICULTY_SANITY } from './play-config.mjs';
+import {
+  initAdversary,
+  rememberLine,
+  resolvePlayerAgainstAdversary,
+  adversaryTurn,
+  adversaryView,
+  buildReveal,
+  nextMemory,
+  compactMemory,
+  TRAPPABLE,
+  TRUTHS_FOR_BEST,
+  observe as observeAction,
+} from './adversary.mjs';
+import { weaveRecord, personalEchoFor, SLOT_IDS } from './personal.mjs';
+
+export { TRUTHS_FOR_BEST };
 
 export const ACTIONS = {
   observe: {
@@ -75,6 +91,13 @@ export const ACTIONS = {
   },
   /* 追查真相：只有照做过足够多的规矩、线索也够的时候才出现。
      这是"隐藏真相"这个字段第一次真正参与玩法——之前它只在结算屏被念一遍。 */
+  /* v4：有「声音」对你说话时才出现——指认它是「它」装的 */
+  expose: {
+    id: 'expose',
+    label: '识破',
+    desc: '指认刚才那个声音是「它」装的：时间 -1；认对了线索 +1、理智 +1，认错了理智 -1',
+    time: -1,
+  },
   investigate: {
     id: 'investigate',
     label: '追查真相',
@@ -99,7 +122,18 @@ export function hiddenUnlocked(run) {
   if (rules.length < 2) return false;
   if ((run.ruleCursor || 0) < 2) return false;
   if ((run.clue || 0) < RESOURCE_DEFAULTS.clueForBest) return false;
+  // v4：开了「它」的局，真相也得从它嘴里拿够
+  if (run.adversary && !truthsEnough(run)) return false;
   return run.status === 'playing';
+}
+
+/**
+ * v4：从「它」那里拿到的「真相」够不够最好结局。没开对手的局永远够（与 v3 一致）。
+ * 完全不理它就拿不到真相——所以想赢，你不得不听；又不能全听。
+ */
+export function truthsEnough(run) {
+  if (!run?.adversary) return true;
+  return (run.adversary.truths || 0) >= TRUTHS_FOR_BEST;
 }
 
 /** 抉择回合才给的两个方向性选项 */
@@ -125,15 +159,34 @@ function localizePlayText(text, record) {
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+/** 行动在这个题材里叫什么（观察 / 侦察 / 探查…） */
+export function actionLabel(record, id) {
+  const terms = playTerms(record);
+  if (id === 'observe') return terms.observe;
+  if (id === 'follow') return terms.follow;
+  if (id === 'force') return terms.force;
+  if (id === 'investigate') return terms.investigate;
+  return ACTIONS[id]?.label || id;
+}
+
 /** 开一局。record 只需要 endings / entities / keyChoices / difficulty 这几项。 */
 export function createRun(record, options = {}) {
   const difficulty = String(record?.difficulty || '微恐');
   const difficultyById = { mild: '微恐', thriller: '惊悚', gloomy: '阴沉', nightmare: '极致' };
   const startSanity = DIFFICULTY_SANITY[difficulty] || DIFFICULTY_SANITY[difficultyById[record?.difficultyId]] || DIFFICULTY_SANITY['微恐'];
 
+  /*
+   * v4「它」：只有调用方明确要（options.adversary）才开。
+   * 老的对局记录里没有对手数据，回放时不开，结果与 v3 逐位一致。
+   */
+  const advOpt = options.adversary ? (typeof options.adversary === 'object' ? options.adversary : {}) : null;
+  const slots = advOpt && Array.isArray(advOpt.slots) ? advOpt.slots.filter((x) => SLOT_IDS.includes(x)) : [];
+  const sourceRecord = record;
+  record = slots.length ? weaveRecord(record, slots) : record;
   const world = initWorldState(record, options.worldMemory || null);
   const run = {
     record,
+    sourceRecord,
     turn: 0,
     sanity: startSanity,
     sanityMax: startSanity,
@@ -155,6 +208,12 @@ export function createRun(record, options = {}) {
     // V3.0 动态世界推演状态：世界时钟、NPC 记忆与态度、势力好感度
     world,
   };
+  if (advOpt) {
+    const memory = advOpt.memory !== undefined ? compactMemory(advOpt.memory) : compactMemory(options.worldMemory?.adversary);
+    run.adversary = initAdversary(record, { npcs: world.npcs.map((n) => n.name), memory, slots, runCount: world.runCount });
+    // 回放要的全部输入：槽位名 + 开局时它的记忆（意图在每回合追加）
+    run.adversaryInit = { slots, memory };
+  }
   const terms = playTerms(record);
   run.log.push({ kind: 'start', text: `你踏进「${record?.title || '副本'}」。${terms.sanity} ${startSanity}，时间 ${run.time}。` });
   if (world.runCount > 1) {
@@ -163,6 +222,10 @@ export function createRun(record, options = {}) {
       ? `${remembering[0].name}仍记得上一周目的事：「${remembering[0].memories[remembering[0].memories.length - 1]}」`
       : `世界保留了你前 ${world.runCount - 1} 次推演的余波。`;
     run.log.push({ kind: 'memory', text: `第 ${world.runCount} 周目 · ${memoHint}` });
+  }
+  if (run.adversary) {
+    const line = rememberLine(run.adversary, (id) => actionLabel(record, id));
+    run.log.push({ kind: 'adversary', text: line || '这里不止你一个。有什么东西在学你走路的样子。' });
   }
   return run;
 }
@@ -352,6 +415,12 @@ export function extractWorldMemorySnapshot(run, prevMemory = null) {
     npcs,
     unlockedEndings: Array.from(nextEndings).slice(0, 12),
     lastEnding: run?.ending?.title || '',
+    // v4：它记住你这一局的套路；没开对手的局沿用上一份
+    ...(run?.adversary
+      ? { adversary: nextMemory(run.adversary, run.choicesMade) }
+      : prevMemory?.adversary
+        ? { adversary: compactMemory(prevMemory.adversary) }
+        : {}),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -369,6 +438,15 @@ export function choiceIndexFor(turn, count) {
 
 /** 当前回合要面对什么：优先主线选择，其次实体遭遇，都没有就走通用场面 */
 export function currentEncounter(run) {
+  const enc = baseEncounter(run);
+  if (!enc) return enc;
+  // v4「它知道你」：中后期在场景里回收你的答案（只有占位符，渲染时才换成你的答案）
+  const echo = run.adversary ? personalEchoFor(run.turn, run.adversary.slots) : null;
+  const voice = run.adversary?.voice || null;
+  return { ...enc, ...(echo ? { echo } : {}), ...(voice ? { voice: { speaker: voice.speaker, line: voice.line, advice: voice.advice } } : {}) };
+}
+
+function baseEncounter(run) {
   if (run.status !== 'playing') return null;
   const turn = run.turn;
   const choices = Array.isArray(run.record?.keyChoices) ? run.record.keyChoices : [];
@@ -410,15 +488,16 @@ export function choicesFor(run) {
   const onChoiceTurn = enc && enc.kind === 'choice';
   const base = onChoiceTurn ? [...STANCE_ACTIONS, 'observe'] : ['observe', 'follow', 'force'];
   // 手里有道具时多一个选项，放在最后
-  const ids = run.items?.length ? [...base, 'useItem'] : base;
+  const withVoice = run.adversary?.voice && !run.adversary.exposed ? [...base, 'expose'] : base;
+  const ids = run.items?.length ? [...withVoice, 'useItem'] : withVoice;
   // 隐藏路线解锁时再往后加一个，永远放最后，避免把常规选项挤掉
   const idsFinal = hiddenUnlocked(run) ? [...ids, 'investigate'] : ids;
 
-  const terms = playTerms(run.record);
   return idsFinal.map((id) => {
     const action = ACTIONS[id];
-    const label = id === 'observe' ? terms.observe : id === 'follow' ? terms.follow : id === 'force' ? terms.force : id === 'investigate' ? terms.investigate : action.label;
+    const label = actionLabel(run.record, id);
     let note = '';
+    if (id === 'expose') note = `指认「${run.adversary.voice.speaker}」`;
     if (id === 'follow' || id === 'careful') {
       note =
         run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck
@@ -433,16 +512,20 @@ export function choicesFor(run) {
  * 执行一个行动，返回新的 run（不改传入对象）。
  * 非法行动直接返回原 run，调用方据此忽略。
  */
-export function applyChoice(run, actionId) {
+export function applyChoice(run, actionId, opts = {}) {
   if (run.status !== 'playing') return run;
   const action = ACTIONS[actionId];
   if (!action) return run;
+  // 识破只在有声音、它还没被撕掉伪装时合法
+  if (actionId === 'expose' && !(run.adversary?.voice && !run.adversary.exposed)) return run;
 
   const next = {
     ...run,
     turn: run.turn + 1,
     log: [...run.log],
     choicesMade: [...run.choicesMade, actionId],
+    // 对手状态整棵复制：引擎对外保持「不改传入对象」
+    ...(run.adversary ? { adversary: JSON.parse(JSON.stringify(run.adversary)) } : {}),
   };
 
   next.time = clamp(next.time + (action.time || 0), 0, 99);
@@ -578,6 +661,18 @@ export function applyChoice(run, actionId) {
     });
   }
 
+  // v4：陷阱、声音、贴身 —— 你的行动落地之后，它的布置开始兑现
+  if (next.adversary) {
+    const labelOf = (id) => actionLabel(run.record, id);
+    const { logs, delta } = resolvePlayerAgainstAdversary(next, actionId, { labelOf });
+    next.sanity = clamp(next.sanity + delta.sanity, 0, next.sanityMax);
+    next.clue = clamp(next.clue + delta.clue, 0, next.clueMax);
+    next.time = clamp(next.time + delta.time, 0, 99);
+    if (delta.stance) next.stance = (next.stance || 0) + delta.stance;
+    next.bestClue = Math.max(next.bestClue, next.clue);
+    next.log.push(...logs);
+  }
+
   // 每 3 回合一次规则判定
   if (next.turn % 3 === 0 && next.sanity > 0) {
     if (next.clue >= RESOURCE_DEFAULTS.clueForRuleCheck) {
@@ -604,12 +699,41 @@ export function applyChoice(run, actionId) {
   if (next.time <= 0) {
     return finish(next, 'out-of-time');
   }
+  // v4：它的回合（只在这一局还没结束时）
+  if (next.adversary && !opts.skipAdversaryTurn) {
+    const labelOf = (id) => actionLabel(run.record, id);
+    const advice = adviceOptionsFor(next);
+    const { logs } = adversaryTurn(next, actionId, { intent: opts.intent || null, advice, labelOf });
+    next.log.push(...logs);
+  }
   if (run.record?.genre && run.record.genre !== 'horror') {
     for (let i = run.log.length; i < next.log.length; i += 1) {
       next.log[i] = { ...next.log[i], text: localizePlayText(next.log[i].text, run.record) };
     }
   }
   return next;
+}
+
+/** 下一回合可以被「建议」的行动：只算常规行动，不含识破/道具/追查 */
+export function adviceOptionsFor(run) {
+  const enc = baseEncounter(run);
+  const base = enc && enc.kind === 'choice' ? [...STANCE_ACTIONS, 'observe'] : ['observe', 'follow', 'force'];
+  return base.filter((id) => TRAPPABLE.includes(id));
+}
+
+/**
+ * 给模型看的「它」的视角：玩家下一步要做 actionId 时，它能知道什么。
+ * 前端在请求模型意图前调用；返回值不含任何个人答案。
+ */
+export function adversaryViewFor(run, actionId) {
+  if (!run?.adversary || run.status !== 'playing') return null;
+  // 先把玩家这一步落地，在「落地后」的状态上让它决策——和 applyChoice 里的时序一致
+  const before = applyChoice(run, actionId, { skipAdversaryTurn: true });
+  if (before === run || before.status !== 'playing') return null;
+  const labelOf = (id) => actionLabel(run.record, id);
+  const adv = before.adversary;
+  const withSeen = { ...adv, seen: [...adv.seen, { turn: before.turn, action: observeAction(adv, actionId) }] };
+  return adversaryView({ ...before, adversary: withSeen }, { advice: adviceOptionsFor(before), labelOf });
 }
 
 /**
@@ -715,6 +839,9 @@ function finish(run, reason) {
 
   // 一路冒进（stance <= -2）拿不到最好结局：线索再多也是撞大运
   if (kind === 'best' && stance <= -2) kind = 'normal';
+  // v4：没从「它」嘴里拿够真相，线索再多也只是勉强离开
+  const truthShort = kind === 'best' && !truthsEnough(run);
+  if (truthShort) kind = 'normal';
 
   // 结局落点：最好结局固定走第一个；"勉强离开"这一档才由抉择方向决定，
   // 谨慎走第一个、冒进走最后一个 —— 这是"选择真的影响结果"的落点
@@ -762,13 +889,29 @@ function finish(run, reason) {
         ? [{ kind: 'match', text: `你走到了「${matchedEnding.item.title}」——这一路的做法对上了它的条件：${matchedEnding.item.condition}` }]
         : []),
       ...(sideEffect ? [{ kind: 'cost', text: `代价 ${run.cost}：${sideEffect.text}` }] : []),
+      ...(truthShort
+        ? [{ kind: 'match', text: `线索够了，可你只从它嘴里拿到 ${run.adversary.truths || 0}/${TRUTHS_FOR_BEST} 条真相——最好的那条路，只有它知道。` }]
+        : []),
     ];
+  // v4：结局揭示——它这一局到底做了什么、骗了你什么
+  const reveal = run.adversary ? buildReveal(run.adversary) : null;
+  if (reveal) {
+    finalLog.push({
+      kind: 'reveal',
+      text: reveal.betrayed
+        ? `它一直装成「${reveal.disguise}」。你信了它 ${reveal.trust} 次，然后它在那一刻背叛了你。`
+        : reveal.exposed
+          ? `你认出了它装的「${reveal.disguise}」。它说过 ${reveal.lies} 句假话，你上当 ${reveal.fooled} 次。`
+          : `直到最后你也没认出来：它一直是「${reveal.disguise}」。它说过 ${reveal.lies} 句假话，你上当 ${reveal.fooled} 次。`,
+    });
+  }
   return {
     ...run,
     status: 'ended',
     endingKind: kind,
     ending,
     sideEffect,
+    reveal,
     log: run.record?.genre && run.record.genre !== 'horror'
       ? finalLog.map((entry) => ({ ...entry, text: localizePlayText(entry.text, run.record) }))
       : finalLog,
@@ -796,19 +939,31 @@ export function summarize(run) {
  * 回放功能就靠它：引擎是确定性的，同样的序列必然得到同样的结局，
  * 所以记录里只存 choices 就够了，不需要存每一回合的快照。
  */
-export function applySequence(record, choices = []) {
-  let run = createRun(record);
-  for (const action of choices) {
-    if (run.status !== 'playing') break;
-    run = applyChoice(run, action);
-  }
+export function applySequence(record, choices = [], adversary = null) {
+  // adversary：{ slots, memory, intents } —— 对局记录里存的那份；没有就按 v3 规则重演
+  let run = createRun(record, adversary ? { adversary: { slots: adversary.slots || [], memory: adversary.memory ?? null } } : {});
+  const intents = Array.isArray(adversary?.intents) ? adversary.intents : [];
+  choices.forEach((action, i) => {
+    if (run.status !== 'playing') return;
+    run = applyChoice(run, action, { intent: intents[i] || null });
+  });
   return run;
 }
 
+/** 对局记录里要存的对手数据（回放用）。没开对手返回 null */
+export function adversaryRecordOf(run) {
+  if (!run?.adversary || !run.adversaryInit) return null;
+  return {
+    slots: run.adversaryInit.slots,
+    memory: run.adversaryInit.memory,
+    intents: run.adversary.intents.slice(0, run.choicesMade.length).map((x) => x || null),
+  };
+}
+
 /** 重演到第 step 步（不含 step 本身），用于逐步回放 */
-export function replayToStep(record, choices = [], step = 0) {
+export function replayToStep(record, choices = [], step = 0, adversary = null) {
   const safeStep = Math.max(0, Math.min(choices.length, step));
-  return applySequence(record, choices.slice(0, safeStep));
+  return applySequence(record, choices.slice(0, safeStep), adversary);
 }
 
 /**

@@ -368,6 +368,30 @@ console.log('== 系列链 ==');
     check('重复导入后副本数不翻倍', summary.json?.overview?.cases === 2, String(summary.json?.overview?.cases));
     check('重复导入后系列数不变', summary.json?.overview?.series === 1, String(summary.json?.overview?.series));
   }
+  // 编号撞车 / 缺编号的导入：都要作为独立的副本进来，不能被已有的同编号副本「吃掉」
+  {
+    const u = client();
+    await u('/api/auth/register', { method: 'POST', body: { username: 'idc' + (Date.now() % 100000), password: 'idc-pass-123' } });
+    const orig = await u('/api/cases', { method: 'POST', body: { record: { ...record, title: '撞号原件', id: 'CASE-777' } } });
+    const imp = await u('/api/account/import', {
+      method: 'POST',
+      body: {
+        format: 'dread-archive/v1',
+        cases: [
+          { record: { ...record, title: '撞号改过标题的备份', id: 'CASE-777' } },
+          { record: { ...record, title: '没有编号的副本', id: undefined } },
+        ],
+      },
+    });
+    check('同编号不同标题照常导入', imp.json?.casesImported === 2 && imp.json?.duplicates === 0, JSON.stringify(imp.json));
+    const list = await u('/api/cases');
+    const cases = list.json?.cases || [];
+    const same = cases.filter((c) => c.id === 'CASE-777');
+    check('两份 CASE-777 各有独立 caseKey', same.length === 2 && new Set(same.map((c) => c.caseKey)).size === 2, JSON.stringify(same.map((c) => [c.title, c.caseKey])));
+    check('原件没被覆盖', same.some((c) => c.caseKey === orig.json?.caseKey && c.title === '撞号原件'));
+    const noId = cases.find((c) => c.title === '没有编号的副本');
+    check('缺编号的导入会补一个 CASE-XXX', /^CASE-\d{3}$/.test(noId?.id || ''), String(noId?.id));
+  }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();

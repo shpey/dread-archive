@@ -59,29 +59,48 @@ export function workbenchView() {
 
 /**
  * 档案库的数据来源，按优先级去重：
+ *   0. 云端副本（登录后）       → 按服务端主键 caseKey 去重
  *   1. 收藏（用户主动存）       → 当前浏览器内保存
  *   2. 历史（每次生成自动记）   → 当前浏览器内保存
  *   3. 预设样例                 → 随页面发布，所有人一样
- * 三者用 id 去重，避免同一个副本出现两次。
+ *
+ * 云端副本之间不能按展示编号（CASE-XXX）去重：编号只有 900 种，由生成参数哈希得来，
+ * 同样的设置生成两次、导入一份改过标题的备份，都会撞号——以前撞号的那份直接被藏起来，
+ * 看起来像「导入失败 / 生成丢了」。每份云端副本都有唯一的 caseKey，按它去重即可。
+ * 本机收藏 / 历史 / 预设仍按编号去重，且编号已出现在云端的不再重复列出（同一份副本保存到云端后，本机历史里那份就不必再显示）。
  */
 export function libraryRecords() {
   const saved = readStore(SAVED_KEY);
   const history = readHistory();
-  const seen = new Set();
+  const seenIds = new Set();
+  const seenKeys = new Set();
   const rows = [];
 
   const push = (record, kind, extra = {}) => {
-    if (!record?.id || seen.has(record.id)) return;
-    seen.add(record.id);
+    if (!record?.id || seenIds.has(record.id)) return;
+    seenIds.add(record.id);
     rows.push({ record, kind, ...extra });
   };
 
   // 云端副本排最前：登录后这才是"我的档案"的主体
-  appState.cloudCases.forEach((record) => push(record, "cloud", { caseKey: record.caseKey }));
+  appState.cloudCases.forEach((record) => {
+    const caseKey = record?.caseKey;
+    if (!caseKey || seenKeys.has(caseKey)) return;
+    seenKeys.add(caseKey);
+    if (record.id) seenIds.add(record.id);
+    rows.push({ record, kind: "cloud", caseKey });
+  });
   saved.forEach((record) => push(record, "saved"));
   history.forEach((record) => push(record, "history"));
   records.forEach((record) => push(record, "preset"));
   return rows;
+}
+
+/** 档案库卡片上的按钮 → 对应的那一行。云端按 caseKey 找，其余按编号找 */
+export function findLibraryRow(dataset, id) {
+  const rows = libraryRecords();
+  if (dataset.caseKey) return rows.find((row) => row.caseKey === dataset.caseKey) || null;
+  return rows.find((row) => row.kind !== "cloud" && row.record.id === id) || null;
 }
 
 export function casebookView() {
@@ -116,7 +135,7 @@ export function casebookView() {
     <div class="case-grid" id="case-grid" ${appState.casebookTab === "vault" ? "hidden" : ""}>${rows
       .map(
         ({ record, kind, caseKey }) =>
-          `<article class="library-card" data-kind="${kind}" data-genre="${esc(record.genre || "horror")}" data-case-key="${esc(caseKey || "")}" data-search="${esc([record.title, record.place, record.dimension, record.fear, record.mechanism, record.task, genreProfiles[record.genre]?.name || "恐怖怪谈"].join(" ").toLowerCase())}"><div class="library-image"><img src="${esc(record.sceneUrl || record.image)}" alt="${esc(record.place)}场景" loading="lazy" /><span class="tag ${kind === "preset" ? "" : "wine"}">${esc(genreProfiles[record.genre]?.name || "恐怖怪谈")} · ${esc(record.place)} · ${kindLabel[kind]}</span></div><div class="library-content"><small class="case-id">${esc(record.id)} / RECORD</small><h2>${esc(record.title)}</h2><p>${esc(record.intro)}</p><div class="library-card-foot"><small>${kindNote[kind]} · ${esc(difficultyDisplayLabel(record))}</small><span class="library-actions"><button class="small-link play-quick" type="button" data-quick-play="${esc(record.id)}">试玩</button><button class="small-link" type="button" data-open="${esc(record.id)}">打开档案</button>${kind === "cloud" ? `<button class="small-link danger" type="button" data-delete-case="${esc(caseKey)}">删除</button>` : ""}</span></div></div></article>`
+          `<article class="library-card" data-kind="${kind}" data-genre="${esc(record.genre || "horror")}" data-case-key="${esc(caseKey || "")}" data-search="${esc([record.title, record.place, record.dimension, record.fear, record.mechanism, record.task, genreProfiles[record.genre]?.name || "恐怖怪谈"].join(" ").toLowerCase())}"><div class="library-image"><img src="${esc(record.sceneUrl || record.image)}" alt="${esc(record.place)}场景" loading="lazy" /><span class="tag ${kind === "preset" ? "" : "wine"}">${esc(genreProfiles[record.genre]?.name || "恐怖怪谈")} · ${esc(record.place)} · ${kindLabel[kind]}</span></div><div class="library-content"><small class="case-id">${esc(record.id)} / RECORD</small><h2>${esc(record.title)}</h2><p>${esc(record.intro)}</p><div class="library-card-foot"><small>${kindNote[kind]} · ${esc(difficultyDisplayLabel(record))}</small><span class="library-actions"><button class="small-link play-quick" type="button" data-quick-play="${esc(record.id)}" data-case-key="${esc(caseKey || "")}">试玩</button><button class="small-link" type="button" data-open="${esc(record.id)}" data-case-key="${esc(caseKey || "")}">打开档案</button>${kind === "cloud" ? `<button class="small-link danger" type="button" data-delete-case="${esc(caseKey)}">删除</button>` : ""}</span></div></div></article>`
       )
       .join("")}</div><div class="empty-search" id="empty-search">没有找到匹配的档案。试试其他标题、题材或关键词。</div>`;
 }

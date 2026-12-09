@@ -7,7 +7,7 @@
  *   - 分享页公开读 / 恢复码：各自独立的每 IP 每小时桶
  */
 
-import { CFG, IMAGE_LIMITS, ASSIST_DAILY_CAP, AUTH_RATE_PER_IP } from '../config.mjs';
+import { CFG, IMAGE_LIMITS, ASSIST_DAILY_CAP, AUTH_RATE_PER_IP, ADVERSARY_DAILY_CAP, ADVERSARY_RATE_PER_IP } from '../config.mjs';
 import { beijingDayKey } from '../daykey.mjs';
 import { readDailyUsage, takeDailyUsage } from '../db.mjs';
 import { SlidingWindowLimiter } from './rate-limit.mjs';
@@ -49,6 +49,22 @@ export function assistTake() {
     actor: USAGE_ACTOR,
     limit: ASSIST_DAILY_CAP,
   }).ok;
+}
+
+/** v4「它」每 IP 每小时 */
+export const adversaryLimiter = new SlidingWindowLimiter({ limit: ADVERSARY_RATE_PER_IP });
+
+/**
+ * 「它」这一回合能不能用模型。先查每小时（内存），再扣每日（落库）。
+ * ADVERSARY_DAILY_CAP=0 表示不用模型。
+ * @param {string} ip
+ * @returns {{ ok: true } | { ok: false, reason: 'off' | 'hourly' | 'daily' }}
+ */
+export function adversaryTake(ip) {
+  if (ADVERSARY_DAILY_CAP === 0) return { ok: false, reason: 'off' };
+  if (!adversaryLimiter.allow(ip)) return { ok: false, reason: 'hourly' };
+  const r = takeDailyUsage({ day: beijingDayKey(), scope: 'adversary', actor: USAGE_ACTOR, limit: ADVERSARY_DAILY_CAP });
+  return r.ok ? { ok: true } : { ok: false, reason: 'daily' };
 }
 
 /** @param {string} ip */

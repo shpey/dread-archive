@@ -130,7 +130,7 @@ export function bindAccountDangerZone() {
         }
         const dup = res.data.duplicates || 0;
         showToast(
-          `已导入 ${res.data.casesImported} 份副本、${res.data.playsImported} 局记录。${dup ? `跳过 ${dup} 项已存在的。` : ""}`
+          `已导入 ${res.data.casesImported} 份副本、${res.data.playsImported} 局记录。${dup ? `${dup} 项账号里已经有了（编号、标题都相同），没有重复导入。` : ""}`
         );
         await syncCloudCases();
         loadAccountOverview();

@@ -314,6 +314,8 @@ export async function savePlayRun(run) {
         title: run.record.title,
         difficulty: run.record.difficulty,
         choices: run.choicesMade,
+        // v4：「它」的回放数据（槽位名 + 开局记忆 + 模型意图）。没有任何个人答案
+        adversary: appState.playEngine?.adversaryRecordOf?.(run) || null,
         turns: run.turn,
         clue: run.clue,
         sanity: run.sanity,

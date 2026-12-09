@@ -35,6 +35,8 @@
     "test:multi-instance": "node test/multi-instance.mjs",
     "test:v25": "node test/v25.mjs",
     "test:v30": "node test/v30.mjs",
-    "test:security": "node test/security.mjs"
+    "test:security": "node test/security.mjs",
+    "test:adversary": "node test/adversary.mjs",
+    "test:v40": "node test/v40.mjs"
   }
 }

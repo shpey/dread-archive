@@ -3,7 +3,7 @@
  */
 import { appState } from "./state.js";
 import { difficultyLabelsByGenre, difficultyNameFor, dimensionDescriptions, dimensionMechanisms, genrePreviewRecord, genreProfiles, records } from "./samples.js";
-import { setGenerateStatus } from "./generation.js";
+import { revealPreview, setGenerateStatus } from "./generation.js";
 import { showToast } from "./markup.js";
 import { updatePreview } from "./workbench.js";
 
@@ -65,4 +65,6 @@ export function runDemoGeneration(input, note) {
   updatePreview(appState.currentRecord);
   setGenerateStatus("demo", note);
   showToast("演示副本已生成（未调用模型）。");
+  // 和真实生成一样：手机上把结果滚进视口，否则点了按钮页面不动，看起来像没反应
+  revealPreview();
 }

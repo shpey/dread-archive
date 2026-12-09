@@ -22,6 +22,25 @@ import {
 import { clip } from '../input.mjs';
 import { ACTIONS } from '../../src/play-engine.mjs';
 import { readJsonBody, rejectCrossOrigin, sendJson } from '../lib/http.mjs';
+import { compactMemory } from '../../src/adversary.mjs';
+import { SLOT_IDS } from '../../src/personal.mjs';
+import { cleanIntent } from './adversary.mjs';
+
+/**
+ * v4：对局里「它」的回放数据。只收结构化的东西：槽位名、压缩后的记忆、清洗过的意图。
+ * 不合法 → undefined（整局拒收）；没传 → null（老客户端 / 没开对手）。
+ */
+export function cleanAdversaryRecord(raw, choiceCount) {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const slots = Array.isArray(raw.slots) ? raw.slots.map(String) : [];
+  if (slots.length > SLOT_IDS.length || !slots.every((x) => SLOT_IDS.includes(x))) return undefined;
+  const intents = Array.isArray(raw.intents) ? raw.intents : [];
+  if (intents.length > choiceCount) return undefined;
+  const cleaned = intents.map((it) => (it === null ? null : cleanIntent(it, slots)));
+  if (cleaned.some((it, i) => it === null && intents[i] !== null)) return undefined;
+  return { slots, memory: compactMemory(raw.memory), intents: cleaned };
+}
 
 // 直接取引擎的行动表：之前手抄的白名单漏了 useItem / investigate，
 // 用过道具或追查真相的对局一律 400，前端还不提示
@@ -49,6 +68,11 @@ export async function handlePlayCreate(req, res, user) {
   }
   if (!choices.every((id) => PLAY_ACTIONS.has(String(id)))) {
     sendJson(res, 400, { ok: false, kind: 'badinput', message: '出现了未知行动' });
+    return;
+  }
+  const adversary = cleanAdversaryRecord(body?.adversary, choices.length);
+  if (adversary === undefined) {
+    sendJson(res, 400, { ok: false, kind: 'badinput', message: '对手数据不合法' });
     return;
   }
   const endingKind = String(body?.endingKind || '');
@@ -122,6 +146,7 @@ export async function handlePlayCreate(req, res, user) {
     timeLeft,
     endingKind,
     endingTitle: clip(body?.endingTitle, 40),
+    adversary,
   });
 
   sendJson(res, 200, { ok: true, id });

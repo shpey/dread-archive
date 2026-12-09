@@ -101,7 +101,7 @@ export async function loadPlaybook() {
   } catch {
     appState.playbookData = { cases: [], daily: { plays: 0, days: 0 } };
   }
-  if (document.body.dataset.currentView === "playbook") renderView("playbook");
+  if (document.body.dataset.currentView === "playbook") renderView("playbook", { refetch: false });
 }
 
 /**

@@ -1899,6 +1899,10 @@ body[data-share-mode="true"] .preview-panel {
     backdrop-filter: blur(4px);
   }
   .form-actions .button-primary { width: 100%; }
+  /* 吸底只在没有「滚动容器」祖先时才相对视口生效。.builder-panel 的 overflow:hidden
+     会让它变成滚动容器，sticky 就被困在面板里，首屏看不到生成按钮。
+     clip 同样裁掉溢出的装饰，但不建滚动容器；不支持 clip 的旧浏览器退回 visible。 */
+  .builder-panel { overflow: visible; overflow: clip; }
 }
 
 /* 今日副本的按钮不该吃全局 .button-primary 的 100% 宽度 */
@@ -2592,3 +2596,108 @@ body[data-share-mode="true"] .preview-panel {
 .world-chat-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .world-chat-row .control { flex: 1; min-width: 200px; }
 .play-log-line[data-kind="world"], .play-log-line[data-kind="memory"] { color: #e8c2a6; }
+
+/* ───────────────────────── v4「它」与「它知道你」 ───────────────────────── */
+
+/* 问卷：像一份被翻旧的登记表 */
+.quiz-shell { max-width: 720px; margin: 0 auto; padding: 28px 22px 40px; color: #e7dcd6; background: linear-gradient(160deg, rgba(22,17,20,.97), rgba(10,9,12,.98)); border: 1px solid rgba(118,57,62,.55); }
+.quiz-shell h1 { margin: 4px 0 6px; font: 500 28px/1.3 var(--serif); color: #f2e7e2; letter-spacing: .08em; }
+.quiz-sub { margin: 0 0 16px; color: #a99a95; font: 14px/1.8 var(--serif); }
+.quiz-privacy { margin: 0 0 18px; padding: 12px 14px; border-left: 2px solid #8c4548; background: rgba(113,59,59,.12); color: #c8b8b2; font: 13px/1.8 var(--sans); }
+.quiz-privacy strong { display: block; margin-bottom: 4px; color: #e8c2a6; font-weight: 600; }
+.quiz-privacy p { margin: 0 0 4px; }
+.quiz-form { display: grid; gap: 12px; }
+.quiz-q { display: grid; grid-template-columns: 34px 1fr; gap: 4px 10px; align-items: baseline; }
+.quiz-no { color: #8c4548; font: 12px var(--mono); }
+.quiz-text { color: #e6d9d3; font: 15px/1.6 var(--serif); }
+.quiz-q input { grid-column: 2; background: rgba(0,0,0,.35); color: #f2e7e2; border-color: rgba(118,57,62,.55); }
+.quiz-sync, .quiz-local { margin: 4px 0 0; color: #a99a95; font-size: 13px; }
+.quiz-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 6px; }
+
+/* 被回收的那几个字：像有人用指甲描过 */
+mark.known { background: none; color: #f0b4a8; text-decoration: underline wavy rgba(208,131,122,.55); text-underline-offset: 3px; }
+
+.play-echo { margin: 10px 0 0; padding: 8px 10px; border: 1px dashed rgba(208,131,122,.45); color: #dcc3bb; font: 13.5px/1.8 var(--serif); animation: echoIn 1.6s ease both; }
+@keyframes echoIn { from { opacity: 0; letter-spacing: .3em; filter: blur(2px); } to { opacity: 1; letter-spacing: normal; filter: none; } }
+
+/* 「它」的存在感 */
+.adv-hud { display: flex; gap: 12px; align-items: center; padding: 10px 14px; border: 1px solid rgba(118,57,62,.45); background: rgba(12,10,13,.92); }
+.adv-hud-mark { flex: none; width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid #8c4548; color: #d0837a; font: 600 20px var(--serif); text-shadow: 0 0 8px rgba(208,131,122,.5); }
+.adv-hud[data-distance="1"] .adv-hud-mark { animation: advPulse 2.4s ease-in-out infinite; }
+.adv-hud[data-distance="0"] .adv-hud-mark { animation: advPulse .9s ease-in-out infinite; background: rgba(113,59,59,.35); }
+@keyframes advPulse { 50% { box-shadow: 0 0 18px rgba(208,131,122,.55); transform: scale(1.06); } }
+.adv-hud-line { margin: 0; color: #d9cbc5; font: 13.5px/1.6 var(--serif); }
+.adv-hud-dist { margin: 2px 0 0; color: #8f8380; font: 11.5px var(--mono); }
+.adv-hud-dist b { color: #e0a49b; font-weight: 500; }
+.adv-hud-mode { color: #6f6563; }
+.adv-hud-truths b { color: #d9cbc5; }
+.adv-hud-warn { margin: 4px 0 0; color: #e0a49b; font: 12.5px/1.5 var(--serif); }
+
+.play-voice { padding: 14px 16px; border: 1px solid rgba(160,120,90,.45); background: linear-gradient(150deg, rgba(30,24,20,.96), rgba(14,12,12,.96)); }
+.play-voice-who { margin: 0 0 6px; color: #b99c7a; font: 11px var(--mono); letter-spacing: .12em; }
+.play-voice-line { margin: 0; color: #f0e2d2; font: italic 15px/1.85 var(--serif); }
+.play-voice-hint { margin: 8px 0 0; color: #9c8f8d; font: 12px/1.7 var(--sans); }
+.play-voice-hint span { display: block; color: #6f6563; font-size: 11.5px; }
+.play-choice[data-tone="expose"] { border-color: rgba(208,131,122,.7); }
+.play-choice[data-tone="expose"] .play-choice-label { color: #f0b4a8; }
+.play-choices[data-busy="true"] .play-choice { opacity: .45; }
+.play-thinking { margin: 0; color: #d0837a; font: 12px var(--mono); letter-spacing: .2em; animation: advBlink 1.2s steps(2) infinite; }
+@keyframes advBlink { 50% { opacity: .35; } }
+
+.play-log-line[data-kind="adversary"], .play-log-line[data-kind="trap"] { color: #c99a8f; }
+.play-log-line[data-kind="lie"] { color: #e07a6e; }
+.play-log-line[data-kind="betray"] { color: #ff8b7d; font-weight: 600; }
+.play-log-line[data-kind="expose"], .play-log-line[data-kind="reveal"] { color: #f0c9a0; }
+
+/* 结局揭示：一行一行浮上来 */
+.play-reveal { margin: 18px 0; padding: 16px; border: 1px solid rgba(208,131,122,.5); background: radial-gradient(120% 140% at 0 0, rgba(113,59,59,.25), rgba(10,9,12,.96)); text-align: left; }
+.play-reveal[data-betrayed="1"] { border-color: #b2463f; }
+.play-reveal-kicker { margin: 0 0 4px; color: #b3726f; font: 10px var(--mono); letter-spacing: .2em; }
+.play-reveal h3 { margin: 0 0 6px; color: #f6e0d8; font: 500 19px/1.45 var(--serif); }
+.play-reveal-goal { margin: 0 0 12px; color: #a99a95; font-size: 12.5px; }
+.reveal-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.reveal-row { display: grid; gap: 2px; padding: 8px 10px; border-left: 2px solid #6f6563; background: rgba(0,0,0,.25); animation: revealIn .6s ease both; animation-delay: calc(var(--i) * .35s + .3s); }
+.reveal-row[data-from="it"] { border-left-color: #b2463f; }
+.reveal-row[data-from="it"][data-truthful="1"] { border-left-color: #b99c7a; }
+.reveal-row q { color: #eadbd3; font: italic 14px/1.7 var(--serif); }
+.reveal-turn { color: #7d716e; font: 10.5px var(--mono); }
+.reveal-who { color: #b9aca7; font-size: 12px; }
+.reveal-truth { color: #f0b4a8; font: 600 12px var(--sans); }
+.reveal-row[data-from="npc"] .reveal-truth { color: #8fc0a0; }
+.reveal-you { color: #8f8380; font-size: 12px; }
+.reveal-empty { color: #8f8380; font: italic 13px var(--serif); }
+@keyframes revealIn { from { opacity: 0; transform: translateX(-8px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+.reveal-acts { margin-top: 12px; color: #a99a95; font-size: 12.5px; }
+.reveal-acts summary { cursor: pointer; color: #c99a8f; }
+.reveal-acts ol { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.reveal-acts small { color: #7d716e; margin-left: 4px; }
+.reveal-acts em, .replay-it[data-source] b + small { font-style: normal; }
+.reveal-acts em { margin-left: 6px; padding: 0 5px; border: 1px solid #4b4341; color: #7d716e; font: 10px var(--mono); }
+.reveal-acts em[data-source="ai"] { border-color: #8c4548; color: #d0837a; }
+.reveal-acts .reveal-turn { margin-right: 6px; }
+.replay-it { margin: 0; padding: 8px 12px; border: 1px dashed rgba(208,131,122,.45); color: #d9cbc5; font-size: 13px; }
+.replay-it b { margin-right: 8px; color: #d0837a; font-weight: 500; }
+.replay-voice { margin-top: 8px; font-size: 13.5px; }
+
+/* 背叛 / 识破的演出 */
+.adv-overlay { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 24px; background: rgba(5,3,4,.96); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); cursor: pointer; animation: advFlash .9s ease both; }
+.adv-overlay[data-kind="betray"] { background: radial-gradient(circle at 50% 45%, rgba(110,18,18,.92), rgba(5,3,4,.98) 65%); }
+.adv-overlay-inner { max-width: 560px; text-align: center; color: #f2e7e2; }
+.adv-overlay-name { margin: 0 0 18px; font: 500 34px/1.3 var(--serif); letter-spacing: .1em; }
+.adv-overlay-name s { color: #8f8380; text-decoration-color: #d0837a; animation: advStrike 1.2s ease .2s both; }
+.adv-overlay-name span { display: block; margin-top: 8px; color: #ff8b7d; font-size: 64px; text-shadow: 0 0 24px rgba(255,80,60,.6), 3px 0 rgba(80,200,255,.25), -3px 0 rgba(255,0,80,.3); animation: advGlitch 1.6s steps(8) .9s both; }
+.adv-overlay-line { margin: 0 0 14px; color: #e8d2c6; font: italic 16px/1.8 var(--serif); }
+.adv-overlay-verdict { margin: 0 0 18px; color: #f0b4a8; font: 600 15px var(--sans); letter-spacing: .3em; }
+@keyframes advFlash { 0% { opacity: 0; } 8% { opacity: 1; background-color: rgba(200,40,40,.5); } 100% { opacity: 1; } }
+@keyframes advStrike { from { text-decoration-line: none; opacity: 1; } to { text-decoration-line: line-through; opacity: .55; } }
+@keyframes advGlitch {
+  0% { opacity: 0; transform: translateX(0); }
+  20% { opacity: 1; transform: translateX(-4px) skewX(8deg); }
+  40% { transform: translateX(3px) skewX(-6deg); }
+  60% { transform: translateX(-2px); clip-path: inset(10% 0 40% 0); }
+  80% { transform: translateX(1px); clip-path: inset(0 0 0 0); }
+  100% { opacity: 1; transform: none; clip-path: inset(0 0 0 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .adv-overlay, .adv-overlay-name s, .adv-overlay-name span, .reveal-row, .play-echo, .adv-hud-mark, .play-thinking { animation: none !important; }
+}

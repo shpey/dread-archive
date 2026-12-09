@@ -21,7 +21,13 @@ import { bindAccountDangerZone } from "./account-danger.js";
 import { bindCasebook } from "./casebook.js";
 import { renderV2InteractiveEditor, syncV2DraftFromInputs } from "./v2-editor.js";
 
-export function renderView(viewName) {
+/**
+ * @param {string} viewName
+ * @param {{ refetch?: boolean }} [options] refetch=false：只用已有数据重绘，不再拉接口。
+ *   数据加载完成后的重绘必须传它，否则「渲染 → 拉数据 → 渲染 → 拉数据…」会无限循环
+ *  （战绩册以前就是这样：停在页面上每秒向 /api/plays/summary 发几百个请求）。
+ */
+export function renderView(viewName, { refetch = true } = {}) {
   // 换视图会重建整棵 DOM，正在跑的配图轮次必须作废（否则它会往旧节点里塞图）
   cancelIllustration();
   const views = {
@@ -63,7 +69,7 @@ export function renderView(viewName) {
     loadDailyStats();
     loadCaseCollection();
   }
-  if (viewName === "playbook") loadPlaybook();
+  if (viewName === "playbook" && refetch) loadPlaybook();
   if (viewName === "account") loadAccountOverview();
   crumb.textContent = viewNames[viewName] || viewNames.workbench;
   document.querySelectorAll("[data-nav]").forEach((button) => {

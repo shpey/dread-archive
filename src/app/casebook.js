@@ -9,7 +9,7 @@ import { loadSeriesChain } from "./play-record.js";
 import { startPlay } from "./play.js";
 import { loadCaseImages } from "./art.js";
 import { esc, showToast } from "./markup.js";
-import { libraryRecords } from "./views.js";
+import { libraryRecords, findLibraryRow } from "./views.js";
 import { renderView } from "./render.js";
 
 export function bindCasebook() {
@@ -101,7 +101,7 @@ export function bindCasebook() {
   );
   document.querySelectorAll("[data-quick-play]").forEach((button) =>
     button.addEventListener("click", () => {
-      const target = libraryRecords().find((row) => row.record.id === button.dataset.quickPlay);
+      const target = findLibraryRow(button.dataset, button.dataset.quickPlay);
       const record = target?.record;
       if (!record) return;
       appState.currentRecord = structuredClone(record);
@@ -114,7 +114,7 @@ export function bindCasebook() {
   document.querySelectorAll("[data-open]").forEach((button) => button.addEventListener("click", () => {
     // 必须从 libraryRecords() 里找：档案库现在有云端、收藏、生成历史、预设样例四种来源，
     // 只查 records + 收藏会让「生成历史」里的档案点不开（静默失败）。
-    const target = libraryRecords().find((row) => row.record.id === button.dataset.open);
+    const target = findLibraryRow(button.dataset, button.dataset.open);
     const record = target?.record;
     if (record) {
       appState.currentRecord = structuredClone(record);

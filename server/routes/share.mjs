@@ -2,6 +2,7 @@
  * routes/share.mjs —— 分享链接：创建 / 撤销 / 公开只读 / 公开取图 / 带 og 标签的短链页。
  */
 
+import { redactDeep, renderTokens } from '../../src/personal.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { CONTENT_SECURITY_POLICY } from './static.mjs';
 import { readFile } from 'node:fs/promises';
@@ -95,7 +96,8 @@ export function handleSharedView(req, res, token) {
   const images = listImages(payload.caseKey).filter((i) => i.status === 'ready');
   sendJson(res, 200, {
     ok: true,
-    record: payload.record,
+    // v4：副本里的个人化占位符一律换成泛称——分享出去的东西不能带任何人的答案
+    record: redactDeep(payload.record),
     ownerName: payload.ownerName,
     sharedAt: payload.sharedAt,
     views: payload.views + 1,
@@ -147,9 +149,9 @@ export async function handleShortLink(req, res, pathname) {
     redirect(res, `/?share=${token}`);
     return;
   }
-  const title = `${shared.record.title || '副本'} · 歧路档案`;
+  const title = `${renderTokens(shared.record.title || '副本', null)} · 歧路档案`;
   const inlineScript = `history.replaceState(null,'','/?share=${token}');`;
-  const intro = String(shared.record.intro || '').slice(0, 110);
+  const intro = renderTokens(String(shared.record.intro || ''), null).slice(0, 110);
   const scene = findImage(shared.caseKey, 'scene');
   const imageUrl = scene && scene.status === 'ready' ? `${PUBLIC_ORIGIN}/api/shared/${token}/art/scene` : `${PUBLIC_ORIGIN}/assets/covers/clocktower.webp`;
   html = html

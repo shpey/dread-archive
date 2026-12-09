@@ -4,8 +4,9 @@
 import { appState } from "./state.js";
 import { crumb, icon, root } from "./dom.js";
 import { playKindLabel, playResourceLabels } from "./play-record.js";
-import { playStatMarkup, renderPlay } from "./play.js";
+import { playStatMarkup, renderPlay, revealMarkup } from "./play.js";
 import { esc, showToast } from "./markup.js";
+import { escP } from "./profile.js";
 
 /* ── 回放 ── */
 
@@ -36,7 +37,9 @@ export function replayControl(action) {
 export function replayView() {
   const { item, choices, step } = appState.replayState;
   // 用同一个引擎重演到第 step 步：确定性保证回放与当时完全一致
-  const run = appState.playEngine.replayToStep(appState.currentRecord, choices, step);
+  const run = appState.playEngine.replayToStep(appState.currentRecord, choices, step, item.adversary || null);
+  // v4：回放能看到「它」每一回合的真实行动（当时玩家看不到的那一面）
+  const itAct = run.adversary ? run.adversary.log[run.adversary.log.length - 1] : null;
   const enc = appState.playEngine.currentEncounter(run);
   const ended = step >= choices.length || run.status === "ended";
   const recentLog = run.log.slice(-6);
@@ -63,9 +66,16 @@ export function replayView() {
         ? `<section class="play-scene">
       <p class="play-scene-kind">${enc.kind === "choice" ? "抉择" : enc.kind === "entity" ? "遭遇" : "场景"}</p>
       <h2>${esc(enc.title)}</h2>
-      <p class="play-scene-text">${esc(enc.text)}</p>
-      ${enc.hint ? `<p class="play-scene-hint">${esc(enc.hint)}</p>` : ""}
+      <p class="play-scene-text">${escP(enc.text)}</p>
+      ${enc.hint ? `<p class="play-scene-hint">${escP(enc.hint)}</p>` : ""}
+      ${enc.voice ? `<p class="play-voice-line replay-voice">「${esc(enc.voice.speaker)}」：${escP(enc.voice.line)}</p>` : ""}
     </section>`
+        : ""
+    }
+
+    ${
+      itAct && step > 0
+        ? `<p class="replay-it" data-source="${esc(itAct.source)}"><b>你第 ${itAct.turn} 步之后，它</b>${escP(itAct.detail)}${itAct.why ? `<small>——${escP(itAct.why)}</small>` : ""}</p>`
         : ""
     }
 
@@ -75,6 +85,7 @@ export function replayView() {
       <p class="play-ending-kind">${esc(playKindLabel(item.endingKind, run.record))}</p>
       <h2>${esc(item.endingTitle || "副本结束")}</h2>
       <p class="play-ending-cond">这一局共 ${total} 步 · ${playResourceLabels(run.record).clue} ${item.clue} · 剩余时间 ${item.timeLeft}</p>
+      ${revealMarkup(run)}
     </section>`
         : ""
     }
@@ -88,7 +99,7 @@ export function replayView() {
 
     <section class="play-log" aria-label="过程">
       ${recentLog
-        .map((line) => `<p class="play-log-line" data-kind="${esc(line.kind)}"><span>$</span>${esc(line.text)}</p>`)
+        .map((line) => `<p class="play-log-line" data-kind="${esc(line.kind)}"><span>$</span>${escP(line.text)}</p>`)
         .join("")}
     </section>
   </div>`;

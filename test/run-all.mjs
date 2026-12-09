@@ -41,6 +41,8 @@ export const CORE_SUITES = [
   'v25',
   'v30',
   'security',
+  'adversary',
+  'v40',
 ];
 
 /** 需要本机 Chrome / Chromium（可用 CHROME_PATH 指定） */
